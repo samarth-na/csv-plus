@@ -393,6 +393,13 @@ export class CSVView extends TextFileView {
 			toggleColumnSticky: (colIndex: number) => this.toggleColumnSticky(colIndex),
 		});
 
+		// Keep active-cell row highlight across refreshes
+		if (this.activeRowIndex >= 0) {
+			this.tableEl
+				?.querySelector<HTMLElement>(`tbody tr[data-row="${this.activeRowIndex}"]`)
+				?.classList.add("csv-active-row");
+		}
+
 		// Keep row/column selection highlight across refreshes (sort, filter, colors, etc.)
 		const selectedRow = this.highlightManager?.getSelectedRow() ?? -1;
 		if (selectedRow >= 0) {
@@ -435,11 +442,8 @@ export class CSVView extends TextFileView {
 			}
 			const handler = (e: MouseEvent) => {
 				const target = e.target as HTMLElement;
-				// 如果点击的是列头（th.csv-col-number）或行号（td.csv-row-number），不清除高亮
-				if (
-					(target.tagName === 'TH' && target.classList.contains('csv-col-number')) ||
-					(target.tagName === 'TD' && target.classList.contains('csv-row-number'))
-				) {
+				// 点击列头或行号（含其内部元素）时不清除高亮
+				if (target.closest?.('.csv-col-number, .csv-row-number')) {
 					return;
 				}
 				this.highlightManager.clearSelection();
@@ -1435,10 +1439,13 @@ export class CSVView extends TextFileView {
 		colIndex: number,
 		td: HTMLElement | null
 	) {
-		// 移除之前单元格的高亮
+		// 移除之前单元格与所在行的高亮
 		if (this.activeCellTd) {
 			this.activeCellTd.classList.remove("csv-active-cell");
 		}
+		this.tableEl?.querySelectorAll(".csv-active-row").forEach((el) => {
+			el.classList.remove("csv-active-row");
+		});
 
 		// 设置新的活动单元格
 		this.activeRowIndex = rowIndex;
@@ -1446,9 +1453,10 @@ export class CSVView extends TextFileView {
 		this.activeCellTd = td;
 		this.activeCellEl = this.cellInput || null;
 
-		// 高亮当前单元格
+		// 高亮当前单元格及其所在行
 		if (td) {
 			td.classList.add("csv-active-cell");
+			td.closest("tr")?.classList.add("csv-active-row");
 		}
 
 		// 更新编辑栏内容

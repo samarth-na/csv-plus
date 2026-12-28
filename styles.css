@@ -1820,3 +1820,16 @@ td input:focus {
 	color: var(--background-primary) !important;
 	font-weight: 700;
 }
+
+/* Active row highlight (when a cell in the row is clicked/edited) */
+.csv-lite-table tr.csv-active-row > td {
+	background-color: rgba(91, 172, 255, 0.18) !important;
+}
+.csv-lite-table tbody tr.csv-row-selected > td {
+	background-color: rgba(91, 172, 255, 0.35) !important;
+}
+.csv-lite-table tbody tr.csv-row-selected > td.csv-row-number {
+	background-color: var(--text-accent) !important;
+	color: var(--background-primary) !important;
+	font-weight: 700;
+}
