@@ -96,6 +96,60 @@ export interface FileViewState {
 	cleanView?: boolean;
 	/** conditional color rules (e.g. "where status is new -> green row") */
 	rules?: ColorRule[];
+	/** named snapshots of all view settings for one-click restore */
+	savedViews?: SavedView[];
+	/** named filter shortcuts for the filter bar */
+	filterPresets?: FilterPreset[];
+}
+
+export interface SavedView {
+	name: string;
+	sort?: SortState | null;
+	sorts?: SortLevel[];
+	filter?: FilterState;
+	rules?: ColorRule[];
+	rowColors?: Record<number, HighlightColor>;
+	colColors?: Record<number, HighlightColor>;
+	hiddenRows?: number[];
+	pinnedRows?: number[];
+	pinnedColumns?: number[];
+	cleanView?: boolean;
+}
+
+export interface FilterPreset {
+	name: string;
+	filter: FilterState;
+}
+
+/** Capture the view-relevant parts of a FileViewState under a name. */
+export function snapshotViewState(state: FileViewState, name: string): SavedView {
+	return {
+		name,
+		sort: state.sort ? { ...state.sort } : null,
+		sorts: state.sorts?.map((s) => ({ ...s })),
+		filter: state.filter ? { ...state.filter } : undefined,
+		rules: state.rules?.map((r) => ({ ...r })),
+		rowColors: state.rowColors ? { ...state.rowColors } : undefined,
+		colColors: state.colColors ? { ...state.colColors } : undefined,
+		hiddenRows: state.hiddenRows ? [...state.hiddenRows] : undefined,
+		pinnedRows: state.pinnedRows ? [...state.pinnedRows] : undefined,
+		pinnedColumns: state.pinnedColumns ? [...state.pinnedColumns] : undefined,
+		cleanView: state.cleanView,
+	};
+}
+
+/** Restore a saved snapshot into a mutable FileViewState. */
+export function applySavedView(state: FileViewState, saved: SavedView): void {
+	state.sort = saved.sort ? { ...saved.sort } : null;
+	state.sorts = saved.sorts?.map((s) => ({ ...s }));
+	state.filter = saved.filter ? { ...saved.filter } : undefined;
+	state.rules = saved.rules?.map((r) => ({ ...r }));
+	state.rowColors = saved.rowColors ? { ...saved.rowColors } : undefined;
+	state.colColors = saved.colColors ? { ...saved.colColors } : undefined;
+	state.hiddenRows = saved.hiddenRows ? [...saved.hiddenRows] : undefined;
+	state.pinnedRows = saved.pinnedRows ? [...saved.pinnedRows] : undefined;
+	state.pinnedColumns = saved.pinnedColumns ? [...saved.pinnedColumns] : undefined;
+	state.cleanView = saved.cleanView;
 }
 
 export const COLOR_RULE_OPERATORS: ColorRuleOperator[] = [
@@ -389,6 +443,29 @@ export function normalizeViewState(raw: unknown): FileViewState {
 				value: typeof r.value === "string" ? r.value : "",
 				color: r.color as HighlightColor,
 				target: r.target as ColorRuleTarget,
+			}));
+	}
+	if (Array.isArray(state.savedViews)) {
+		result.savedViews = state.savedViews
+			.filter((v): v is Record<string, unknown> => !!v && typeof v === "object" && typeof v.name === "string")
+			.map((v) => ({
+				...normalizeViewState(v),
+				name: v.name as string,
+			}));
+	}
+	if (Array.isArray(state.filterPresets)) {
+		result.filterPresets = state.filterPresets
+			.filter((p): p is Record<string, unknown> => !!p && typeof p === "object" && typeof p.name === "string")
+			.map((p) => ({
+				name: p.name as string,
+				filter: {
+					query: typeof (p.filter as Record<string, unknown> | undefined)?.query === "string"
+						? ((p.filter as Record<string, unknown>).query as string)
+						: "",
+					col: typeof (p.filter as Record<string, unknown> | undefined)?.col === "number"
+						? ((p.filter as Record<string, unknown>).col as number)
+						: null,
+				},
 			}));
 	}
 	return result;

@@ -1,4 +1,6 @@
-# CSV Lite
+# CSV Plus
+
+Fork of [CSV Lite](https://github.com/LIUBINfighter/csv-lite) with view-only enhancements: multi-column sorting, conditional color rules, saved views, filter presets, column/row hiding, clean view, and copy/export.
 
 Simple enough for csv, no more fancy function you need to learn and think!
 

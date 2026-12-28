@@ -33,9 +33,11 @@ import {
 	SortLevel,
 	SortMode,
 	SortState,
+	applySavedView,
 	evaluateRules,
 	getDisplayRows,
 	normalizeViewState,
+	snapshotViewState,
 	toSortLevels,
 } from "./utils/table-view-state";
 
@@ -139,7 +141,8 @@ export class CSVView extends TextFileView {
 	private filterColumnSelect: HTMLSelectElement | null = null;
 	private filterClearButton: ButtonComponent | null = null;
 	private colorPopoverEl: HTMLElement | null = null;
-	private toolsTab: "colors" | "rules" | "sort" = "sort";
+	private toolsTab: "sort" | "rules" | "colors" | "views" | "export" = "sort";
+	private filterPresetBarEl: HTMLElement | null = null;
 	private colorPopoverOutsideHandler: ((e: MouseEvent) => void) | null = null;
 	private colorPopoverKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 	private showHiddenRowsButton: ButtonComponent | null = null;
@@ -494,7 +497,7 @@ export class CSVView extends TextFileView {
 			const app = this.app as unknown as {
 				plugins?: { getPlugin?: (id: string) => CsvLitePluginApi };
 			};
-			return app.plugins?.getPlugin?.('csv-lite') ?? null;
+			return app.plugins?.getPlugin?.('csv-plus') ?? null;
 		} catch {
 			return null;
 		}
@@ -518,6 +521,7 @@ export class CSVView extends TextFileView {
 		this.syncFilterControls();
 		this.applyCleanView();
 		this.updateShowHiddenRowsButton();
+		this.renderFilterPresetChips();
 	}
 
 	/** 修改并持久化当前文件的视图状态（只影响视图，不写 CSV） */
@@ -616,7 +620,7 @@ export class CSVView extends TextFileView {
 		}
 	}
 
-	private toggleToolsPopover(anchor: HTMLElement, tab: "colors" | "rules" | "sort") {
+	private toggleToolsPopover(anchor: HTMLElement, tab: "sort" | "rules" | "colors" | "views" | "export") {
 		if (this.colorPopoverEl && this.toolsTab === tab) {
 			this.closeActivePopover();
 			return;
@@ -656,10 +660,12 @@ export class CSVView extends TextFileView {
 		popover.empty();
 
 		const tabs = popover.createDiv({ cls: "csv-tools-tabs" });
-		const tabDefs: Array<{ key: "colors" | "rules" | "sort"; label: string }> = [
+		const tabDefs: Array<{ key: "sort" | "rules" | "colors" | "views" | "export"; label: string }> = [
 			{ key: "sort", label: i18n.t("buttons.sortCustom") },
 			{ key: "rules", label: i18n.t("buttons.rules") },
 			{ key: "colors", label: i18n.t("buttons.colorPalette") },
+			{ key: "views", label: i18n.t("buttons.views") },
+			{ key: "export", label: i18n.t("buttons.export") },
 		];
 		for (const def of tabDefs) {
 			const btn = tabs.createEl("button", {
@@ -675,6 +681,8 @@ export class CSVView extends TextFileView {
 		const body = popover.createDiv({ cls: "csv-tools-body" });
 		if (this.toolsTab === "colors") this.renderColorPopover(body);
 		else if (this.toolsTab === "rules") this.renderRulesPopover(body);
+		else if (this.toolsTab === "views") this.renderViewsTab(body);
+		else if (this.toolsTab === "export") this.renderExportTab(body);
 		else this.renderSortPopover(body);
 	}
 
@@ -989,6 +997,269 @@ export class CSVView extends TextFileView {
 				text: i18n.t("buttons.sortClear"),
 			});
 			clearBtn.onclick = () => this.setSortLevels([]);
+		}
+	}
+
+	// ================= Fork: 已保存视图 / 筛选预设 / 导出 =================
+
+	private renderViewsTab(container: HTMLElement) {
+		container.empty();
+		const views = this.viewState.savedViews ?? [];
+		const presets = this.viewState.filterPresets ?? [];
+
+		// --- Saved views ---
+		container.createDiv({ cls: "csv-popover-title", text: i18n.t("buttons.saveCurrentView") });
+		const viewForm = container.createDiv({ cls: "csv-field-row" });
+		const viewInput = viewForm.createEl("input", {
+			cls: "csv-rule-value",
+			attr: { type: "text", placeholder: i18n.t("buttons.viewNamePlaceholder") },
+		});
+		const viewSave = viewForm.createEl("button", {
+			cls: "csv-rule-add",
+			text: i18n.t("buttons.saveCurrentView"),
+		});
+		const saveView = () => {
+			const name = viewInput.value.trim();
+			if (!name) return;
+			this.saveCurrentView(name);
+		};
+		viewSave.onclick = saveView;
+		viewInput.onkeydown = (e: KeyboardEvent) => {
+			if (e.key === "Enter") saveView();
+		};
+
+		const viewList = container.createDiv({ cls: "csv-rule-list" });
+		if (views.length === 0) {
+			viewList.createDiv({ cls: "csv-popover-hint", text: i18n.t("buttons.noSavedViews") });
+		}
+		for (const saved of views) {
+			const item = viewList.createDiv({ cls: "csv-rule-item" });
+			item.createSpan({ cls: "csv-rule-text", text: saved.name });
+			const loadBtn = item.createEl("button", {
+				cls: "csv-small-btn",
+				text: i18n.t("buttons.load"),
+			});
+			loadBtn.onclick = () => this.loadSavedView(saved.name);
+			const updateBtn = item.createEl("button", {
+				cls: "csv-small-btn",
+				text: i18n.t("buttons.update"),
+			});
+			updateBtn.onclick = () => this.saveCurrentView(saved.name);
+			const delBtn = item.createEl("button", {
+				cls: "csv-delete-btn",
+				text: i18n.t("buttons.delete"),
+			});
+			delBtn.onclick = () => this.deleteSavedView(saved.name);
+		}
+
+		// --- Filter presets ---
+		container.createDiv({ cls: "csv-popover-title", text: i18n.t("buttons.filterPresets") });
+		const presetForm = container.createDiv({ cls: "csv-field-row" });
+		const presetInput = presetForm.createEl("input", {
+			cls: "csv-rule-value",
+			attr: { type: "text", placeholder: i18n.t("buttons.filterNamePlaceholder") },
+		});
+		const presetSave = presetForm.createEl("button", {
+			cls: "csv-rule-add",
+			text: i18n.t("buttons.saveFilterPreset"),
+		});
+		const savePreset = () => {
+			const name = presetInput.value.trim();
+			if (!name) return;
+			this.saveFilterPreset(name);
+		};
+		presetSave.onclick = savePreset;
+		presetInput.onkeydown = (e: KeyboardEvent) => {
+			if (e.key === "Enter") savePreset();
+		};
+
+		const presetList = container.createDiv({ cls: "csv-rule-list" });
+		if (presets.length === 0) {
+			presetList.createDiv({ cls: "csv-popover-hint", text: i18n.t("buttons.noFilterPresets") });
+		}
+		for (const preset of presets) {
+			const item = presetList.createDiv({ cls: "csv-rule-item" });
+			item.createSpan({
+				cls: "csv-rule-text",
+				text: `${preset.name}: ${preset.filter.query || "(empty)"}${preset.filter.col !== null ? ` (${this.getColumnLabel(preset.filter.col)})` : ""}`,
+			});
+			const applyBtn = item.createEl("button", {
+				cls: "csv-small-btn",
+				text: i18n.t("buttons.load"),
+			});
+			applyBtn.onclick = () => this.applyFilterPreset(preset.name);
+			const delBtn = item.createEl("button", {
+				cls: "csv-delete-btn",
+				text: i18n.t("buttons.delete"),
+			});
+			delBtn.onclick = () => this.deleteFilterPreset(preset.name);
+		}
+	}
+
+	private saveCurrentView(name: string) {
+		this.changeViewState((state) => {
+			const snapshot = snapshotViewState(this.viewState, name);
+			const list = (state.savedViews ?? []).filter((v) => v.name !== name);
+			list.push(snapshot);
+			state.savedViews = list;
+		});
+		this.renderToolsPopover();
+	}
+
+	private loadSavedView(name: string) {
+		const saved = this.viewState.savedViews?.find((v) => v.name === name);
+		if (!saved) return;
+		this.changeViewState((state) => applySavedView(state, saved));
+		this.stickyRows = new Set(this.viewState.pinnedRows ?? []);
+		this.stickyColumns = new Set(this.viewState.pinnedColumns ?? []);
+		this.syncFilterControls();
+		this.applyCleanView();
+		this.updateShowHiddenRowsButton();
+		this.renderFilterPresetChips();
+		this.refresh();
+		this.renderToolsPopover();
+	}
+
+	private deleteSavedView(name: string) {
+		this.changeViewState((state) => {
+			state.savedViews = (state.savedViews ?? []).filter((v) => v.name !== name);
+		});
+		this.renderToolsPopover();
+	}
+
+	private saveFilterPreset(name: string) {
+		const filter = {
+			query: this.viewState.filter?.query ?? "",
+			col: this.viewState.filter?.col ?? null,
+		};
+		this.changeViewState((state) => {
+			const list = (state.filterPresets ?? []).filter((p) => p.name !== name);
+			list.push({ name, filter });
+			state.filterPresets = list;
+		});
+		this.renderFilterPresetChips();
+		this.renderToolsPopover();
+	}
+
+	private applyFilterPreset(name: string) {
+		const preset = this.viewState.filterPresets?.find((p) => p.name === name);
+		if (!preset) return;
+		this.setFilter(preset.filter.query, preset.filter.col);
+	}
+
+	private deleteFilterPreset(name: string) {
+		this.changeViewState((state) => {
+			state.filterPresets = (state.filterPresets ?? []).filter((p) => p.name !== name);
+		});
+		this.renderFilterPresetChips();
+		this.renderToolsPopover();
+	}
+
+	private renderFilterPresetChips() {
+		const bar = this.filterPresetBarEl;
+		if (!bar) return;
+		bar.empty();
+		const presets = this.viewState.filterPresets ?? [];
+		bar.style.display = presets.length ? "flex" : "none";
+		for (const preset of presets) {
+			const chip = bar.createEl("button", {
+				cls: "csv-filter-preset-chip",
+				text: preset.name,
+				attr: { title: `Filter: ${preset.filter.query || "(empty)"}` },
+			});
+			chip.onclick = () => this.applyFilterPreset(preset.name);
+		}
+	}
+
+	private getVisibleRowsForExport(): string[][] {
+		const indices = getDisplayRows(
+			this.tableData,
+			this.getHeaderRowOffset(),
+			this.getSortLevels(),
+			this.viewState.filter ?? null,
+			this.viewState.hiddenRows
+		);
+		return indices.map((i) => this.tableData[i]);
+	}
+
+	private renderExportTab(container: HTMLElement) {
+		container.empty();
+		container.createDiv({ cls: "csv-popover-hint", text: "Export the rows currently visible (after sort, filter and hidden rows)." });
+
+		const actions = container.createDiv({ cls: "csv-tools-actions" });
+		const tsvBtn = actions.createEl("button", {
+			cls: "csv-rule-add",
+			text: i18n.t("buttons.copyTsv"),
+		});
+		tsvBtn.onclick = () => void this.copyVisibleAsTsv();
+
+		const mdBtn = actions.createEl("button", {
+			cls: "csv-rule-add",
+			text: i18n.t("buttons.copyMarkdown"),
+		});
+		mdBtn.onclick = () => void this.copyVisibleAsMarkdown();
+
+		const csvBtn = actions.createEl("button", {
+			cls: "csv-rule-add",
+			text: i18n.t("buttons.exportCsv"),
+		});
+		csvBtn.onclick = () => void this.exportVisibleAsCsv();
+	}
+
+	private async copyVisibleAsTsv() {
+		const rows = this.getVisibleRowsForExport();
+		const text = rows.map((r) => r.join("\t")).join("\n");
+		try {
+			await navigator.clipboard.writeText(text);
+			new Notice(i18n.t("buttons.copiedTsv", { count: rows.length }));
+		} catch (err) {
+			console.error("Failed to copy TSV:", err);
+			new Notice("Failed to copy to clipboard");
+		}
+	}
+
+	private async copyVisibleAsMarkdown() {
+		const rows = this.getVisibleRowsForExport();
+		if (rows.length === 0) return;
+		const cols = Math.max(...rows.map((r) => r.length));
+		const esc = (s: string) => (s ?? "").replace(/\|/g, "\\|").replace(/\n/g, " ");
+		const header = this.firstRowAsHeader && rows.length > 1 ? rows[0] : Array.from({ length: cols }, (_, i) => this.getColumnLabel(i));
+		const bodyRows = this.firstRowAsHeader && rows.length > 1 ? rows.slice(1) : rows;
+		const lines = [
+			`| ${Array.from({ length: cols }, (_, i) => esc(header[i] ?? "")).join(" | ")} |`,
+			`| ${Array.from({ length: cols }, () => "---").join(" | ")} |`,
+			...bodyRows.map((r) => `| ${Array.from({ length: cols }, (_, i) => esc(r[i] ?? "")).join(" | ")} |`),
+		];
+		try {
+			await navigator.clipboard.writeText(lines.join("\n"));
+			new Notice(i18n.t("buttons.copiedMarkdown", { count: rows.length }));
+		} catch (err) {
+			console.error("Failed to copy Markdown:", err);
+			new Notice("Failed to copy to clipboard");
+		}
+	}
+
+	private async exportVisibleAsCsv() {
+		const rows = this.getVisibleRowsForExport();
+		const file = this.file;
+		if (!file) return;
+		const dir = file.parent?.path ?? "";
+		const base = file.basename.replace(/\.csv$/i, "") + "-export";
+		let name = `${base}.csv`;
+		let idx = 0;
+		while (this.app.vault.getAbstractFileByPath(dir ? `${dir}/${name}` : name)) {
+			idx++;
+			name = `${base}-${idx}.csv`;
+		}
+		const path = dir ? `${dir}/${name}` : name;
+		const body = CSVUtils.unparseCSV(rows, { delimiter: ",", newline: "\n" });
+		try {
+			const created = await this.app.vault.create(path, body + "\n");
+			await this.app.workspace.getLeaf(true).openFile(created);
+			new Notice(i18n.t("buttons.exportedCsv", { count: rows.length, path }));
+		} catch (err) {
+			console.error("Failed to export CSV:", err);
+			new Notice(`Failed to export CSV: ${(err as Error).message}`);
 		}
 	}
 
@@ -1881,6 +2152,9 @@ export class CSVView extends TextFileView {
 				.onClick(() => this.setFilter("", this.viewState.filter?.col ?? null));
 			this.filterClearButton.buttonEl.classList.add("csv-filter-clear");
 
+			// Fork: 一键筛选预设快捷芯片
+			this.filterPresetBarEl = this.operationEl.createDiv({ cls: "csv-filter-preset-bar" });
+
 			this.registerDomEvent(this.filterInput, "input", () => {
 				this.setFilter(
 					this.filterInput?.value ?? "",
@@ -2007,6 +2281,7 @@ export class CSVView extends TextFileView {
 			this.refreshFilterColumnOptions();
 			this.syncFilterControls();
 			this.updateShowHiddenRowsButton();
+			this.renderFilterPresetChips();
 			this.applyCleanView();
 
 			// 新增：点击表格空白或单元格时取消行/列选中

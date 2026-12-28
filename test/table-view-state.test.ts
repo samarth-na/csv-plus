@@ -5,6 +5,8 @@ import {
 	getDisplayRows,
 	matchesRule,
 	normalizeViewState,
+	snapshotViewState,
+	applySavedView,
 } from '../src/utils/table-view-state';
 
 const table = [
@@ -154,5 +156,49 @@ describe('customizable sorting', () => {
 		expect(normalized.sorts?.[0].mode).toBe('date');
 		expect(normalized.rules).toHaveLength(1);
 		expect(normalized.rules?.[0].value).toBe('new');
+	});
+});
+
+describe('saved views and filter presets', () => {
+	test('snapshotViewState captures settings and applySavedView restores them', () => {
+		const state: any = {
+			sorts: [{ col: 1, direction: 'asc', mode: 'text' }],
+			filter: { query: 'new', col: 0 },
+			rules: [{ id: 'r1', col: 0, operator: 'is', value: 'new', color: 'green', target: 'row' }],
+			rowColors: { 2: 'blue' },
+			hiddenRows: [3],
+			pinnedColumns: [1],
+			cleanView: true,
+		};
+		const snapshot = snapshotViewState(state, 'New Jobs');
+		expect(snapshot.name).toBe('New Jobs');
+		const target: any = {};
+		applySavedView(target, snapshot);
+		expect(target.sorts).toEqual(state.sorts);
+		expect(target.filter).toEqual(state.filter);
+		expect(target.rules).toEqual(state.rules);
+		expect(target.rowColors).toEqual(state.rowColors);
+		expect(target.hiddenRows).toEqual(state.hiddenRows);
+		expect(target.cleanView).toBe(true);
+		// snapshot must be independent of later mutations
+		target.filter.query = 'changed';
+		expect(snapshot.filter?.query).toBe('new');
+	});
+
+	test('normalizeViewState preserves saved views and filter presets', () => {
+		const normalized = normalizeViewState({
+			savedViews: [
+				{ name: 'Applied', filter: { query: 'applied', col: 0 }, cleanView: false },
+				{ filter: { query: 'bad' } },
+			],
+			filterPresets: [
+				{ name: 'New', filter: { query: 'new', col: 0 } },
+				{ name: 'Bad' },
+			],
+		});
+		expect(normalized.savedViews).toHaveLength(1);
+		expect(normalized.savedViews?.[0].name).toBe('Applied');
+		expect(normalized.filterPresets).toHaveLength(2);
+		expect(normalized.filterPresets?.[1].filter).toEqual({ query: '', col: null });
 	});
 });

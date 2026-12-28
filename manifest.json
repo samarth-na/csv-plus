@@ -1,9 +1,9 @@
 {
-	"id": "csv-lite",
-	"name": "CSV Lite",
-	"version": "1.8.4",
+	"id": "csv-plus",
+	"name": "CSV Plus",
+	"version": "1.9.0",
 	"minAppVersion": "1.8.0",
-	"description": "Just open and edit CSV files directly, no more. Keep it simple.",
+	"description": "CSV Lite fork with sorting, conditional colors, saved views and export.",
 	"author": "Jay Bridge",
 	"authorUrl": "https://github.com/LIUBINfighter",
 	"fundingUrl": "",

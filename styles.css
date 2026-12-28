@@ -1770,3 +1770,34 @@ td input:focus {
 .csv-tools-body .csv-rule-form-row select {
 	max-width: none !important;
 }
+
+/* ================= Fork: saved views, filter presets, export ================= */
+
+.csv-tools-tabs .csv-tools-tab {
+	font-size: 0.8em;
+	padding: 6px 4px;
+}
+.csv-small-btn,
+.csv-filter-preset-chip {
+	padding: 3px 8px;
+	font-size: 0.8em;
+	border-radius: 4px;
+	cursor: pointer;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	color: var(--text-normal);
+}
+.csv-small-btn:hover,
+.csv-filter-preset-chip:hover {
+	border-color: var(--text-accent);
+	color: var(--text-accent);
+}
+.csv-filter-preset-bar {
+	display: flex;
+	gap: 6px;
+	flex-wrap: wrap;
+	padding: 0 0 6px 0;
+}
+.csv-clean-view .csv-filter-preset-bar {
+	display: none !important;
+}
