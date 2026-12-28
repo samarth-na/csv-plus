@@ -29,6 +29,8 @@ export const zhCN = {
     appliedColors: '已应用的颜色',
     clearAllColors: '清除所有颜色',
     removeColor: '移除{color}',
+    customize: '自定义',
+    delete: '删除',
     rules: '规则',
     rulesHint: '条件着色（从上到下，下方规则覆盖上方）',
     anyColumn: '任意列',

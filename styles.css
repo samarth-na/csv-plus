@@ -1615,3 +1615,158 @@ td input:focus {
 .csv-color-swatch-lime { background-color: #aed581 !important; }
 .csv-color-swatch-indigo { background-color: #7986cb !important; }
 .csv-color-swatch-gray { background-color: #9e9e9e !important; }
+
+/* ================= Fork: unified tabbed Customize popup (Sort / Rules / Colors) ================= */
+
+.csv-tools-popover {
+	width: 360px;
+	max-height: 80vh;
+	overflow-y: auto;
+	z-index: 10000 !important;
+	padding: 12px;
+	background: var(--background-primary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 8px;
+	box-shadow: 0 6px 20px rgba(0, 0, 0, 0.3);
+}
+.csv-tools-tabs {
+	display: flex;
+	gap: 4px;
+	border-bottom: 1px solid var(--background-modifier-border);
+	margin-bottom: 10px;
+}
+.csv-tools-tab {
+	flex: 1;
+	padding: 6px 8px;
+	background: transparent;
+	border: none;
+	border-bottom: 2px solid transparent;
+	color: var(--text-muted);
+	cursor: pointer;
+	font-weight: 600;
+	font-size: 0.9em;
+}
+.csv-tools-tab.is-active {
+	color: var(--text-accent);
+	border-bottom-color: var(--text-accent);
+}
+.csv-tools-body {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+/* Sort level cards: readable full-width selects and a visible Delete button */
+.csv-sort-level {
+	flex-direction: column;
+	align-items: stretch;
+	gap: 8px;
+	padding: 10px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 6px;
+	background: var(--background-secondary);
+}
+.csv-sort-level-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	font-weight: 600;
+	font-size: 0.9em;
+}
+.csv-sort-level-index {
+	width: auto;
+	height: auto;
+	padding: 2px 8px;
+	border-radius: 10px;
+	font-size: 0.9em;
+	white-space: nowrap;
+}
+.csv-sort-level-fields {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.csv-field-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.csv-field-label {
+	width: 72px;
+	flex: 0 0 72px;
+	font-size: 0.85em;
+	color: var(--text-muted);
+}
+.csv-tools-select,
+.csv-tools-body .csv-rule-select,
+.csv-tools-body .csv-rule-value {
+	flex: 1 1 auto;
+	min-width: 0;
+	width: 100%;
+	height: 30px;
+	padding: 4px 24px 4px 8px;
+	font-size: 0.9em;
+	border-radius: 4px;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	color: var(--text-normal);
+}
+.csv-tools-actions {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	margin-top: 4px;
+}
+.csv-tools-actions button {
+	width: 100%;
+}
+
+.csv-delete-btn {
+	padding: 4px 10px;
+	font-size: 0.85em;
+	border-radius: 4px;
+	cursor: pointer;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	color: var(--text-normal);
+}
+.csv-delete-btn:hover {
+	color: var(--text-accent);
+	border-color: var(--text-accent);
+}
+
+.csv-tools-body .csv-rule-item {
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	padding: 8px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 6px;
+}
+.csv-tools-body .csv-rule-text {
+	white-space: normal;
+	word-break: break-word;
+	flex: 1 1 180px;
+}
+.csv-tools-body .csv-rule-form-row {
+	gap: 6px;
+}
+.csv-tools-body .csv-rule-form-row .csv-rule-select {
+	flex: 1 1 110px;
+	width: auto;
+}
+
+/* Full-width dropdowns inside the unified popup (beat Obsidian's .dropdown width) */
+.csv-tools-body .csv-field-row {
+	width: 100%;
+}
+.csv-tools-body .csv-field-row select {
+	flex: 1 1 auto !important;
+	width: 100% !important;
+	max-width: none !important;
+	min-width: 0 !important;
+}
+.csv-tools-body .csv-rule-form-row select {
+	max-width: none !important;
+}

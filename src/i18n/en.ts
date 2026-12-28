@@ -27,6 +27,8 @@ export const enUS = {
     appliedColors: 'Applied colors',
     clearAllColors: 'Clear all colors',
     removeColor: 'Remove {color}',
+    customize: 'Customize',
+    delete: 'Delete',
     rules: 'Rules',
     rulesHint: 'Conditional colors (top to bottom, lower rules override)',
     anyColumn: 'Any column',

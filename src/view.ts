@@ -139,6 +139,7 @@ export class CSVView extends TextFileView {
 	private filterColumnSelect: HTMLSelectElement | null = null;
 	private filterClearButton: ButtonComponent | null = null;
 	private colorPopoverEl: HTMLElement | null = null;
+	private toolsTab: "colors" | "rules" | "sort" = "sort";
 	private colorPopoverOutsideHandler: ((e: MouseEvent) => void) | null = null;
 	private colorPopoverKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 	private showHiddenRowsButton: ButtonComponent | null = null;
@@ -580,7 +581,7 @@ export class CSVView extends TextFileView {
 			new Notice(i18n.t("buttons.noSelection"));
 			return;
 		}
-		if (this.colorPopoverEl) this.renderColorPopover();
+		if (this.colorPopoverEl) this.renderToolsPopover();
 	}
 
 	private clearAllSelectionColors() {
@@ -594,14 +595,14 @@ export class CSVView extends TextFileView {
 			});
 			this.refresh();
 		}
-		if (this.colorPopoverEl) this.renderColorPopover();
+		if (this.colorPopoverEl) this.renderToolsPopover();
 	}
 
 	private closeColorPopover() {
 		this.closeActivePopover();
 	}
 
-	/** Manage any of the toolbar popovers (colors / rules / sort) as a single active popup. */
+	/** Single unified tools popup (Colors / Rules / Sort). */
 	private closeActivePopover() {
 		this.colorPopoverEl?.remove();
 		this.colorPopoverEl = null;
@@ -615,50 +616,70 @@ export class CSVView extends TextFileView {
 		}
 	}
 
-	private openActivePopover(kind: "color" | "rules" | "sort", anchor: HTMLElement, width: number): HTMLElement | null {
-		if (this.colorPopoverEl) {
-			this.closeActivePopover();
-			return null;
-		}
-		const popover = document.body.createDiv({ cls: `csv-${kind}-popover` });
-		popover.setAttribute("data-popover-kind", kind);
-		this.colorPopoverEl = popover;
-		const rect = anchor.getBoundingClientRect();
-		popover.setCssStyles({
-			position: "fixed",
-			left: `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`,
-			top: `${Math.min(rect.bottom + 4, window.innerHeight - 320)}px`,
-		});
-		const outside = (e: MouseEvent) => {
-			const target = e.target as Node;
-			if (this.colorPopoverEl && !this.colorPopoverEl.contains(target) && !anchor.contains(target)) {
-				this.closeActivePopover();
-			}
-		};
-		const key = (e: KeyboardEvent) => {
-			if (e.key === "Escape") this.closeActivePopover();
-		};
-		this.colorPopoverOutsideHandler = outside;
-		this.colorPopoverKeyHandler = key;
-		window.setTimeout(() => {
-			if (this.colorPopoverOutsideHandler === outside) document.addEventListener("mousedown", outside);
-			if (this.colorPopoverKeyHandler === key) document.addEventListener("keydown", key);
-		}, 0);
-		return popover;
-	}
-
-	private toggleColorPopover(anchor?: HTMLElement) {
-		if (this.colorPopoverEl) {
+	private toggleToolsPopover(anchor: HTMLElement, tab: "colors" | "rules" | "sort") {
+		if (this.colorPopoverEl && this.toolsTab === tab) {
 			this.closeActivePopover();
 			return;
 		}
-		const popover = this.openActivePopover("color", anchor || this.contentEl, 260);
-		if (popover) this.renderColorPopover();
+		if (!this.colorPopoverEl) {
+			const popover = document.body.createDiv({ cls: "csv-tools-popover" });
+			this.colorPopoverEl = popover;
+			const rect = anchor.getBoundingClientRect();
+			popover.setCssStyles({
+				position: "fixed",
+				left: `${Math.max(8, Math.min(rect.left, window.innerWidth - 380))}px`,
+				top: `${Math.min(rect.bottom + 4, window.innerHeight - 360)}px`,
+			});
+			const outside = (e: MouseEvent) => {
+				const target = e.target as Node;
+				if (this.colorPopoverEl && !this.colorPopoverEl.contains(target) && !anchor.contains(target)) {
+					this.closeActivePopover();
+				}
+			};
+			const key = (e: KeyboardEvent) => {
+				if (e.key === "Escape") this.closeActivePopover();
+			};
+			this.colorPopoverOutsideHandler = outside;
+			this.colorPopoverKeyHandler = key;
+			window.setTimeout(() => {
+				if (this.colorPopoverOutsideHandler === outside) document.addEventListener("mousedown", outside);
+				if (this.colorPopoverKeyHandler === key) document.addEventListener("keydown", key);
+			}, 0);
+		}
+		this.toolsTab = tab;
+		this.renderToolsPopover();
 	}
 
-	private renderColorPopover() {
+	private renderToolsPopover() {
 		const popover = this.colorPopoverEl;
 		if (!popover) return;
+		popover.empty();
+
+		const tabs = popover.createDiv({ cls: "csv-tools-tabs" });
+		const tabDefs: Array<{ key: "colors" | "rules" | "sort"; label: string }> = [
+			{ key: "sort", label: i18n.t("buttons.sortCustom") },
+			{ key: "rules", label: i18n.t("buttons.rules") },
+			{ key: "colors", label: i18n.t("buttons.colorPalette") },
+		];
+		for (const def of tabDefs) {
+			const btn = tabs.createEl("button", {
+				cls: `csv-tools-tab${this.toolsTab === def.key ? " is-active" : ""}`,
+				text: def.label,
+			});
+			btn.onclick = () => {
+				this.toolsTab = def.key;
+				this.renderToolsPopover();
+			};
+		}
+
+		const body = popover.createDiv({ cls: "csv-tools-body" });
+		if (this.toolsTab === "colors") this.renderColorPopover(body);
+		else if (this.toolsTab === "rules") this.renderRulesPopover(body);
+		else this.renderSortPopover(body);
+	}
+
+	private renderColorPopover(container?: HTMLElement) {
+		const popover = container || this.colorPopoverEl;
 		if (!popover) return;
 		popover.empty();
 		const { row, col, current } = this.getColorTarget();
@@ -721,19 +742,13 @@ export class CSVView extends TextFileView {
 	}
 
 	private toggleRulesPopover(anchor: HTMLElement) {
-		if (this.colorPopoverEl) {
-			this.closeActivePopover();
-			return;
-		}
-		const popover = this.openActivePopover("rules", anchor, 350);
-		if (popover) this.renderRulesPopover();
+		this.toggleToolsPopover(anchor, "rules");
 	}
 
-	private renderRulesPopover() {
-		const popover = this.colorPopoverEl;
+	private renderRulesPopover(container?: HTMLElement) {
+		const popover = container || this.colorPopoverEl;
 		if (!popover) return;
 		popover.empty();
-		popover.createDiv({ cls: "csv-popover-title", text: i18n.t("buttons.rules") });
 		popover.createDiv({ cls: "csv-popover-hint", text: i18n.t("buttons.rulesHint") });
 
 		const list = popover.createDiv({ cls: "csv-rule-list" });
@@ -757,8 +772,9 @@ export class CSVView extends TextFileView {
 				text: `${colName} ${opLabel}${valueText} → ${targetText} ${i18n.t(`colors.${rule.color}`).replace("Highlight ", "")}`,
 			});
 			const remove = row.createEl("button", {
-				cls: "csv-rule-remove",
-				attr: { title: "Remove rule", text: "×" },
+				cls: "csv-delete-btn",
+				text: i18n.t("buttons.delete"),
+				attr: { title: "Delete rule" },
 			});
 			remove.onclick = () => this.removeRule(rule.id);
 		});
@@ -822,7 +838,7 @@ export class CSVView extends TextFileView {
 			state.rules = [...(state.rules ?? []), rule];
 		});
 		this.refresh();
-		this.renderRulesPopover();
+		this.renderToolsPopover();
 	}
 
 	private removeRule(id: string) {
@@ -830,7 +846,7 @@ export class CSVView extends TextFileView {
 			state.rules = (state.rules ?? []).filter((r) => r.id !== id);
 		});
 		this.refresh();
-		this.renderRulesPopover();
+		this.renderToolsPopover();
 	}
 
 	// ================= Fork: 可自定义多列排序 =================
@@ -845,7 +861,7 @@ export class CSVView extends TextFileView {
 			state.sort = levels[0] ?? null;
 		});
 		this.refresh();
-		if (this.colorPopoverEl) this.renderSortPopover();
+		if (this.colorPopoverEl) this.renderToolsPopover();
 	}
 
 	private cycleColumnSort(col: number, additive = false) {
@@ -877,32 +893,48 @@ export class CSVView extends TextFileView {
 	}
 
 	private toggleSortPopover(anchor: HTMLElement) {
-		if (this.colorPopoverEl) {
-			this.closeActivePopover();
-			return;
-		}
-		const popover = this.openActivePopover("sort", anchor, 340);
-		if (popover) this.renderSortPopover();
+		this.toggleToolsPopover(anchor, "sort");
 	}
 
-	private renderSortPopover() {
-		const popover = this.colorPopoverEl;
+	private renderSortPopover(container?: HTMLElement) {
+		const popover = container || this.colorPopoverEl;
 		if (!popover) return;
 		popover.empty();
-		popover.createDiv({ cls: "csv-popover-title", text: i18n.t("buttons.sortCustom") });
 
 		const levels = this.getSortLevels();
 		const list = popover.createDiv({ cls: "csv-sort-list" });
+		if (levels.length === 0) {
+			list.createDiv({ cls: "csv-popover-hint", text: "No sort levels. Add one below or click a column's ↕ button." });
+		}
 		levels.forEach((level, idx) => {
-			const row = list.createDiv({ cls: "csv-sort-level" });
-			row.createSpan({ cls: "csv-sort-level-index", text: String(idx + 1) });
-			const colSelect = this.getColumnSelect(row, level.col, false);
+			const card = list.createDiv({ cls: "csv-sort-level" });
+			const header = card.createDiv({ cls: "csv-sort-level-header" });
+			const badge = header.createSpan({ cls: "csv-sort-level-index", text: String(idx + 1) });
+			badge.createSpan({ text: ` Sort level ${idx + 1}` });
+			const remove = header.createEl("button", {
+				cls: "csv-delete-btn",
+				text: i18n.t("buttons.delete"),
+				attr: { title: "Delete this sort level" },
+			});
+			remove.onclick = () => {
+				const next = this.getSortLevels();
+				next.splice(idx, 1);
+				this.setSortLevels(next);
+			};
+
+			const fields = card.createDiv({ cls: "csv-sort-level-fields" });
+			const fieldRow1 = fields.createDiv({ cls: "csv-field-row" });
+			fieldRow1.createSpan({ cls: "csv-field-label", text: "Column" });
+			const colSelect = this.getColumnSelect(fieldRow1, level.col, false);
 			colSelect.onchange = () => {
 				const next = this.getSortLevels();
 				next[idx] = { ...next[idx], col: Number(colSelect.value) };
 				this.setSortLevels(next);
 			};
-			const dirSelect = row.createEl("select", { cls: "csv-rule-select dropdown" });
+
+			const fieldRow2 = fields.createDiv({ cls: "csv-field-row" });
+			fieldRow2.createSpan({ cls: "csv-field-label", text: "Order" });
+			const dirSelect = fieldRow2.createEl("select", { cls: "csv-tools-select" });
 			dirSelect.createEl("option", { value: "asc", text: "Ascending ↑" });
 			dirSelect.createEl("option", { value: "desc", text: "Descending ↓" });
 			dirSelect.value = level.direction;
@@ -911,7 +943,10 @@ export class CSVView extends TextFileView {
 				next[idx] = { ...next[idx], direction: dirSelect.value as "asc" | "desc" };
 				this.setSortLevels(next);
 			};
-			const modeSelect = row.createEl("select", { cls: "csv-rule-select dropdown" });
+
+			const fieldRow3 = fields.createDiv({ cls: "csv-field-row" });
+			fieldRow3.createSpan({ cls: "csv-field-label", text: "Compare as" });
+			const modeSelect = fieldRow3.createEl("select", { cls: "csv-tools-select" });
 			for (const mode of SORT_MODES) {
 				modeSelect.createEl("option", {
 					value: mode,
@@ -924,32 +959,24 @@ export class CSVView extends TextFileView {
 				next[idx] = { ...next[idx], mode: modeSelect.value as SortMode };
 				this.setSortLevels(next);
 			};
-			const remove = row.createEl("button", {
-				cls: "csv-rule-remove",
-				attr: { title: "Remove sort level", text: "×" },
-			});
-			remove.onclick = () => {
-				const next = this.getSortLevels();
-				next.splice(idx, 1);
-				this.setSortLevels(next);
-			};
 		});
 
-		const addBtn = popover.createEl("button", {
+		const actions = popover.createDiv({ cls: "csv-tools-actions" });
+		const addBtn = actions.createEl("button", {
 			cls: "csv-rule-add",
 			text: i18n.t("buttons.sortAddLevel"),
 		});
 		addBtn.onclick = () => {
 			const next = this.getSortLevels();
 			const used = new Set(next.map((l) => l.col));
-			const col = Array.from({ length: this.tableData[0]?.length ?? 0 }, (_, i) => i).find(
-				(i) => i !== 0 || !this.firstRowAsHeader
-			) ?? 0;
 			const free = Array.from({ length: this.tableData[0]?.length ?? 0 }, (_, i) => i).find(
 				(i) => !used.has(i) && (!this.firstRowAsHeader || i > 0)
 			);
+			const fallback = Array.from({ length: this.tableData[0]?.length ?? 0 }, (_, i) => i).find(
+				(i) => !this.firstRowAsHeader || i > 0
+			) ?? 0;
 			next.push({
-				col: free !== undefined ? free : (used.has(col) ? col : col),
+				col: free !== undefined ? free : fallback,
 				direction: "asc",
 				mode: next[0]?.mode ?? "natural",
 			});
@@ -957,7 +984,7 @@ export class CSVView extends TextFileView {
 		};
 
 		if (levels.length > 0) {
-			const clearBtn = popover.createEl("button", {
+			const clearBtn = actions.createEl("button", {
 				cls: "csv-color-popover-clear",
 				text: i18n.t("buttons.sortClear"),
 			});
@@ -976,7 +1003,7 @@ export class CSVView extends TextFileView {
 		this.highlightManager?.clearSelection();
 		this.refresh();
 		this.updateShowHiddenRowsButton();
-		if (this.colorPopoverEl) this.renderColorPopover();
+		if (this.colorPopoverEl) this.renderToolsPopover();
 	}
 
 	private showAllHiddenRows() {
@@ -1766,26 +1793,12 @@ export class CSVView extends TextFileView {
 			this.headerToggleButton.buttonEl.classList.add("csv-header-toggle");
 			this.updateHeaderToggleButton();
 
-			// Fork: 自定义排序面板（多列、升/降序、自然/数值/文本/日期）
-			const sortButton = new ButtonComponent(buttonsGroup)
-				.setButtonText(i18n.t("buttons.sortCustom"))
-				.setIcon("arrow-up-down")
-				.onClick(() => this.toggleSortPopover(sortButton.buttonEl));
-			sortButton.buttonEl.classList.add("csv-sort-custom-btn");
-
-			// Fork: 条件颜色规则面板（如 status is new -> green）
-			const rulesButton = new ButtonComponent(buttonsGroup)
-				.setButtonText(i18n.t("buttons.rules"))
+			// Fork: 统一面板（Sort / Rules / Colors）
+			const toolsButton = new ButtonComponent(buttonsGroup)
+				.setButtonText(i18n.t("buttons.customize"))
 				.setIcon("sliders-horizontal")
-				.onClick(() => this.toggleRulesPopover(rulesButton.buttonEl));
-			rulesButton.buttonEl.classList.add("csv-rules-btn");
-
-			// Fork: 工具栏颜色面板按钮（12 色，可单独移除已应用的颜色）
-			const colorButton = new ButtonComponent(buttonsGroup)
-				.setButtonText(i18n.t("buttons.colorPalette"))
-				.setIcon("palette")
-				.onClick(() => this.toggleColorPopover(colorButton.buttonEl));
-			colorButton.buttonEl.classList.add("csv-color-palette-btn");
+				.onClick(() => this.toggleToolsPopover(toolsButton.buttonEl, this.toolsTab));
+			toolsButton.buttonEl.classList.add("csv-tools-btn");
 
 			// Fork: 显示已隐藏行按钮（仅在有隐藏行时出现）
 			this.showHiddenRowsButton = new ButtonComponent(buttonsGroup)
