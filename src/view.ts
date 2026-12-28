@@ -21,6 +21,13 @@ import { HighlightManager } from "./utils/highlight-manager";
 import { setupHeaderContextMenu } from "./view/header-context-menu";
 import { isSearchShortcut } from "./utils/keyboard-utils";
 import { computeVirtualWindow, offsetVirtualWindow } from "./utils/virtual-window";
+import {
+	FileViewState,
+	HighlightColor,
+	SortState,
+	getDisplayRows,
+	normalizeViewState,
+} from "./utils/table-view-state";
 
 export const VIEW_TYPE_CSV = "csv-lite-view";
 
@@ -35,6 +42,8 @@ interface CsvLitePluginApi {
 	saveSettings?: () => Promise<void>;
 	isHeaderRowEnabled?: (path: string) => boolean;
 	setHeaderRowEnabled?: (path: string, enabled: boolean) => Promise<void>;
+	getViewState?: (path: string) => FileViewState;
+	updateViewState?: (path: string, update: (state: FileViewState) => void) => Promise<void>;
 }
 
 export class CSVView extends TextFileView {
@@ -114,6 +123,12 @@ export class CSVView extends TextFileView {
 	private firstRowAsHeader: boolean = false;
 	private headerToggleButton: ButtonComponent | null = null;
 
+	// Fork: 每个文件独立的排序/筛选/高亮/固定行列状态（只影响视图，不改写文件）
+	private viewState: FileViewState = {};
+	private filterInput: HTMLInputElement | null = null;
+	private filterColumnSelect: HTMLSelectElement | null = null;
+	private filterClearButton: ButtonComponent | null = null;
+
 	constructor(leaf: WorkspaceLeaf) {
 		super(leaf);
 		this.historyManager = new TableHistoryManager(
@@ -169,6 +184,8 @@ export class CSVView extends TextFileView {
 		try {
 			// 每个文件独立记住「首行为表头」状态（issue #39）
 			this.loadHeaderRowPreference();
+			// Fork: 读取该文件的排序/筛选/高亮/固定状态
+			this.loadViewState();
 
 			// 使用新的分隔符设置解析CSV数据
 			this.tableData = CSVUtils.parseCSV(data, {
@@ -218,6 +235,7 @@ export class CSVView extends TextFileView {
 			}
 
 			this.refresh();
+			this.refreshFilterColumnOptions();
 		} catch (error) {
 			console.error("CSV处理错误:", error);
 
@@ -250,6 +268,16 @@ export class CSVView extends TextFileView {
 			this.tableData = [[""]];
 		}
 
+		// Fork: 排序/筛选只改变显示行顺序，不改写 tableData
+		const displayRows = this.hasViewModifiers()
+			? getDisplayRows(
+					this.tableData,
+					this.getHeaderRowOffset(),
+					this.viewState.sort ?? null,
+					this.viewState.filter ?? null
+			  )
+			: undefined;
+
 		// 恢复原有表格渲染方式
 		renderTable({
 			tableData: this.tableData,
@@ -258,7 +286,12 @@ export class CSVView extends TextFileView {
 			requestSave: () => this.requestSave(),
 			onEditCell: (row, col) => this.beginCellEdit(row, col),
 			onEditHeader: (col) => this.beginCellEdit(0, col),
-			virtualWindow: this.buildVirtualWindow(),
+			virtualWindow: this.isVirtualizable() ? this.buildVirtualWindow() : undefined,
+			displayRows,
+			sortState: this.viewState.sort ?? null,
+			onCycleSort: (col) => this.cycleColumnSort(col),
+			rowColors: this.viewState.rowColors,
+			colColors: this.viewState.colColors,
 			firstRowAsHeader: this.firstRowAsHeader,
 			selectRow: (rowIndex) => this.highlightManager.selectRow(rowIndex),
 			selectColumn: (colIndex) => this.highlightManager.selectColumn(colIndex),
@@ -391,6 +424,11 @@ export class CSVView extends TextFileView {
 				onDeleteCol: (colIdx) => this.refreshDeleteCol(colIdx),
 				onMoveColLeft: (colIdx) => this.moveCol(colIdx, colIdx - 1),
 				onMoveColRight: (colIdx) => this.moveCol(colIdx, colIdx + 1),
+				onSortColumn: (colIdx, direction) => this.setColumnSort({ col: colIdx, direction }),
+				onClearSort: () => this.setColumnSort(null),
+				onHighlightRow: (rowIdx, color) => this.setRowColor(rowIdx, color),
+				onHighlightColumn: (colIdx, color) => this.setColumnColor(colIdx, color),
+				onCopyRow: (rowIdx) => void this.copyRowAsTsv(rowIdx),
 			}
 		);
 
@@ -441,6 +479,133 @@ export class CSVView extends TextFileView {
 		this.firstRowAsHeader = !!(path && plugin?.isHeaderRowEnabled?.(path));
 	}
 
+	// ================= Fork: 视图增强（排序 / 筛选 / 高亮 / 固定持久化） =================
+
+	private loadViewState() {
+		const path = this.file?.path;
+		const plugin = this.getMainPlugin();
+		this.viewState = normalizeViewState(path && plugin?.getViewState?.(path));
+		this.stickyRows = new Set(this.viewState.pinnedRows ?? []);
+		this.stickyColumns = new Set(this.viewState.pinnedColumns ?? []);
+		this.syncFilterControls();
+	}
+
+	/** 修改并持久化当前文件的视图状态（只影响视图，不写 CSV） */
+	private changeViewState(update: (state: FileViewState) => void) {
+		update(this.viewState);
+		const path = this.file?.path;
+		const plugin = this.getMainPlugin();
+		if (path && plugin?.updateViewState) {
+			Promise.resolve(plugin.updateViewState(path, (state) => {
+				Object.assign(state, this.viewState);
+			})).catch(
+				(e) => console.warn("Failed to persist CSV view state:", e)
+			);
+		}
+	}
+
+	private cycleColumnSort(col: number) {
+		const current = this.viewState.sort;
+		let next: SortState | null;
+		if (!current || current.col !== col) {
+			next = { col, direction: "asc" };
+		} else if (current.direction === "asc") {
+			next = { col, direction: "desc" };
+		} else {
+			next = null;
+		}
+		this.setColumnSort(next);
+	}
+
+	private setColumnSort(next: SortState | null) {
+		this.changeViewState((state) => {
+			state.sort = next;
+		});
+		this.refresh();
+	}
+
+	private setRowColor(rowIndex: number, color: HighlightColor | null) {
+		this.changeViewState((state) => {
+			const map = { ...(state.rowColors ?? {}) };
+			if (color) map[rowIndex] = color;
+			else delete map[rowIndex];
+			state.rowColors = map;
+		});
+		this.refresh();
+	}
+
+	private setColumnColor(colIndex: number, color: HighlightColor | null) {
+		this.changeViewState((state) => {
+			const map = { ...(state.colColors ?? {}) };
+			if (color) map[colIndex] = color;
+			else delete map[colIndex];
+			state.colColors = map;
+		});
+		this.refresh();
+	}
+
+	private setFilter(query: string, col: number | null) {
+		this.changeViewState((state) => {
+			state.filter = { query, col };
+		});
+		this.syncFilterControls();
+		this.refresh();
+	}
+
+	private syncFilterControls() {
+		if (this.filterInput) {
+			const value = this.viewState.filter?.query ?? "";
+			if (this.filterInput.value !== value) this.filterInput.value = value;
+		}
+		if (this.filterColumnSelect) {
+			const col = this.viewState.filter?.col;
+			this.filterColumnSelect.value = col === null || col === undefined ? "" : String(col);
+		}
+		if (this.filterClearButton) {
+			this.filterClearButton.buttonEl.classList.toggle(
+				"is-active",
+				!!this.viewState.filter?.query?.trim()
+			);
+		}
+	}
+
+	private refreshFilterColumnOptions() {
+		const select = this.filterColumnSelect;
+		if (!select) return;
+		const previous = this.viewState.filter?.col;
+		select.empty();
+		select.createEl("option", { value: "", text: i18n.t("buttons.filterAllColumns") });
+		const columns = this.tableData[0]?.length ?? 0;
+		for (let col = 0; col < columns; col++) {
+			const header = this.firstRowAsHeader ? (this.tableData[0]?.[col] || "") : "";
+			const label = header
+				? `${this.getColumnLabel(col)}: ${header}`
+				: this.getColumnLabel(col);
+			select.createEl("option", { value: String(col), text: label });
+		}
+		select.value =
+			previous !== null && previous !== undefined && previous < columns
+				? String(previous)
+				: "";
+		if (previous !== null && previous !== undefined && previous >= columns) {
+			this.changeViewState((state) => {
+				state.filter = { query: state.filter?.query ?? "", col: null };
+			});
+		}
+	}
+
+	private async copyRowAsTsv(rowIndex: number) {
+		const row = this.tableData[rowIndex];
+		if (!row) return;
+		try {
+			await navigator.clipboard.writeText(row.join("\t"));
+			new Notice("Row copied as TSV");
+		} catch (err) {
+			console.error("Failed to copy row:", err);
+			new Notice("Failed to copy row");
+		}
+	}
+
 	/** 表头模式下数据行从第 1 行开始（第 0 行渲染在 thead 里） */
 	private getHeaderRowOffset(): number {
 		return this.firstRowAsHeader ? 1 : 0;
@@ -460,6 +625,7 @@ export class CSVView extends TextFileView {
 		}
 		this.updateHeaderToggleButton();
 		this.refresh();
+		this.refreshFilterColumnOptions();
 	}
 
 	private updateHeaderToggleButton() {
@@ -635,8 +801,15 @@ export class CSVView extends TextFileView {
 	/** 当前是否应对这张表启用虚拟化 */
 	private isVirtualizable(): boolean {
 		return (
-			this.getBodyRowCount() > VIRTUAL_THRESHOLD && this.stickyRows.size === 0
+			this.getBodyRowCount() > VIRTUAL_THRESHOLD &&
+			this.stickyRows.size === 0 &&
+			!this.hasViewModifiers()
 		);
+	}
+
+	/** 是否处于排序或筛选状态（此时按 displayRows 渲染，关闭行虚拟化） */
+	private hasViewModifiers(): boolean {
+		return !!this.viewState.sort || !!this.viewState.filter?.query?.trim();
 	}
 
 	/** 根据当前滚动位置算出要渲染的行窗口 */
@@ -1157,6 +1330,42 @@ export class CSVView extends TextFileView {
 				},
 			});
 
+			// Fork: 行筛选栏（文本 + 列范围 + 清除），只过滤显示行
+			const filterBar = this.operationEl.createDiv({ cls: "csv-filter-bar" });
+			this.filterInput = filterBar.createEl("input", {
+				cls: "csv-filter-input",
+				attr: { type: "text", placeholder: i18n.t("buttons.filterPlaceholder") },
+			});
+			this.filterColumnSelect = filterBar.createEl("select", {
+				cls: "csv-filter-column-select dropdown",
+				attr: { "aria-label": "Filter column" },
+			});
+			this.filterClearButton = new ButtonComponent(filterBar)
+				.setButtonText(i18n.t("buttons.clearFilter"))
+				.setIcon("cross")
+				.onClick(() => this.setFilter("", this.viewState.filter?.col ?? null));
+			this.filterClearButton.buttonEl.classList.add("csv-filter-clear");
+
+			this.registerDomEvent(this.filterInput, "input", () => {
+				this.setFilter(
+					this.filterInput?.value ?? "",
+					this.viewState.filter?.col ?? null
+				);
+			});
+			this.registerDomEvent(this.filterInput, "keydown", (e: KeyboardEvent) => {
+				if (e.key === "Escape") {
+					e.preventDefault();
+					this.setFilter("", this.viewState.filter?.col ?? null);
+				}
+			});
+			this.registerDomEvent(this.filterColumnSelect, "change", () => {
+				const raw = this.filterColumnSelect?.value ?? "";
+				this.setFilter(
+					this.viewState.filter?.query ?? "",
+					raw === "" ? null : Number(raw)
+				);
+			});
+
 			// 创建顶部横向滚动条（移动到工具栏下方）
 			const topScrollContainer = this.operationEl.createDiv({
 				cls: "scroll-container top-scroll",
@@ -1260,6 +1469,8 @@ export class CSVView extends TextFileView {
 
 			// 初始化时刷新视图
 			this.refresh();
+			this.refreshFilterColumnOptions();
+			this.syncFilterControls();
 
 			// 新增：点击表格空白或单元格时取消行/列选中
 			if (this.tableEl) {
@@ -1457,23 +1668,29 @@ export class CSVView extends TextFileView {
 		this.requestSave();
 	}
 
-	// 新增：切换行固定状态
+	// 新增：切换行固定状态（按文件持久化）
 	private toggleRowSticky(rowIndex: number) {
 		if (this.stickyRows.has(rowIndex)) {
 			this.stickyRows.delete(rowIndex);
 		} else {
 			this.stickyRows.add(rowIndex);
 		}
+		this.changeViewState((state) => {
+			state.pinnedRows = Array.from(this.stickyRows);
+		});
 		this.applyStickyStyles();
 	}
 
-	// 新增：切换列固定状态
+	// 新增：切换列固定状态（按文件持久化）
 	private toggleColumnSticky(colIndex: number) {
 		if (this.stickyColumns.has(colIndex)) {
 			this.stickyColumns.delete(colIndex);
 		} else {
 			this.stickyColumns.add(colIndex);
 		}
+		this.changeViewState((state) => {
+			state.pinnedColumns = Array.from(this.stickyColumns);
+		});
 		this.applyStickyStyles();
 	}
 

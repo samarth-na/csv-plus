@@ -3,6 +3,7 @@ import { CSVView, VIEW_TYPE_CSV } from "./view";
 import { SourceView, VIEW_TYPE_CSV_SOURCE } from "./source-view";
 import { i18n } from "./i18n";
 import { FileUtils } from "./utils/file-utils";
+import { FileViewState, normalizeViewState } from "./utils/table-view-state";
 
 interface CSVPluginSettings {
 	csvSettings: string;
@@ -12,12 +13,15 @@ interface CSVPluginSettings {
 	 * 只存开启的文件，value 恒为 true；键是 vault 内的文件路径。
 	 */
 	headerRowFiles?: Record<string, boolean>;
+	/** Per-file view-only enhancements (sort, filter, highlight colors, pinned lines). */
+	viewStates?: Record<string, FileViewState>;
 }
 
 const DEFAULT_SETTINGS: CSVPluginSettings = {
 	csvSettings: "default",
 	preferredDelimiter: 'auto',
 	headerRowFiles: {},
+	viewStates: {},
 };
 
 export default class CSVPlugin extends Plugin {
@@ -72,15 +76,23 @@ export default class CSVPlugin extends Plugin {
 			})
 		);
 
-		// 文件重命名时把「首行为表头」的按文件记录迁移到新路径（issue #39）
+		// 文件重命名时把按文件记录的配置迁移到新路径（issue #39）
 		this.registerEvent(
 			this.app.vault.on('rename', (file, oldPath) => {
+				let changed = false;
 				const map = this.settings.headerRowFiles;
 				if (map && map[oldPath]) {
 					delete map[oldPath];
 					map[file.path] = true;
-					void this.saveSettings();
+					changed = true;
 				}
+				const views = this.settings.viewStates;
+				if (views && views[oldPath]) {
+					views[file.path] = views[oldPath];
+					delete views[oldPath];
+					changed = true;
+				}
+				if (changed) void this.saveSettings();
 			})
 		);
 	}
@@ -99,6 +111,21 @@ export default class CSVPlugin extends Plugin {
 		} else {
 			delete map[path];
 		}
+		await this.saveSettings();
+	}
+
+	/** 读取某个文件的视图增强状态（排序、筛选、高亮颜色、固定行列） */
+	getViewState(path: string): FileViewState {
+		return normalizeViewState(path ? this.settings.viewStates?.[path] : undefined);
+	}
+
+	/** 更新并持久化某个文件的视图增强状态（只影响视图，不改写 CSV） */
+	async updateViewState(path: string, update: (state: FileViewState) => void): Promise<void> {
+		if (!path) return;
+		const map = this.settings.viewStates || (this.settings.viewStates = {});
+		const state = normalizeViewState(map[path]);
+		update(state);
+		map[path] = state;
 		await this.saveSettings();
 	}
 

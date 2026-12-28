@@ -11,7 +11,19 @@ export const enUS = {
     tableMode: 'Table Mode',
     toggleHeaderRow: 'Header Row',
     toggleHeaderRowOn: 'Treat the first row as a header',
-    toggleHeaderRowOff: 'Stop treating the first row as a header'
+    toggleHeaderRowOff: 'Stop treating the first row as a header',
+    sortColumn: 'Sort column',
+    sortCycle: 'Sort ascending / descending / original',
+    filterPlaceholder: 'Filter rows...',
+    filterAllColumns: 'All columns',
+    clearFilter: 'Clear filter'
+  },
+  colors: {
+    blue: 'Highlight blue',
+    green: 'Highlight green',
+    amber: 'Highlight amber',
+    red: 'Highlight red',
+    purple: 'Highlight purple'
   },
   editBar: {
     placeholder: 'Edit selected cell...'
@@ -48,7 +60,12 @@ export const enUS = {
     deleteCol: 'Delete this column',
     moveColLeft: 'Move column left',
     moveColRight: 'Move column right',
-    createNewCsv: 'Create new CSV file'
+    createNewCsv: 'Create new CSV file',
+    copyRow: 'Copy row as TSV',
+    sortAsc: 'Sort A → Z (ascending)',
+    sortDesc: 'Sort Z → A (descending)',
+    clearSort: 'Clear sort',
+    clearHighlight: 'Clear highlight'
   }
   ,
   commands: {

@@ -13,7 +13,19 @@ export const zhCN = {
     insertRowAfter: '下方插入行',
     toggleHeaderRow: '首行为表头',
     toggleHeaderRowOn: '将首行作为表头显示',
-    toggleHeaderRowOff: '取消首行表头'
+    toggleHeaderRowOff: '取消首行表头',
+    sortColumn: '排序列',
+    sortCycle: '升序 / 降序 / 恢复原序',
+    filterPlaceholder: '筛选行...',
+    filterAllColumns: '所有列',
+    clearFilter: '清除筛选'
+  },
+  colors: {
+    blue: '高亮蓝色',
+    green: '高亮绿色',
+    amber: '高亮琥珀色',
+    red: '高亮红色',
+    purple: '高亮紫色'
   },
   editBar: {
     placeholder: '编辑选中单元格...'
@@ -50,7 +62,12 @@ export const zhCN = {
     deleteCol: '删除本列',
     moveColLeft: '向左移动一列',
     moveColRight: '向右移动一列',
-    createNewCsv: '创建新 CSV 文件'
+    createNewCsv: '创建新 CSV 文件',
+    copyRow: '复制本行为 TSV',
+    sortAsc: '升序排序 (A → Z)',
+    sortDesc: '降序排序 (Z → A)',
+    clearSort: '清除排序',
+    clearHighlight: '清除高亮'
   }
   ,
   commands: {

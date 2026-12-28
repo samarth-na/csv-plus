@@ -1,4 +1,5 @@
 import { i18n } from '../i18n';
+import { HIGHLIGHT_COLORS, HighlightColor } from '../utils/table-view-state';
 
 // src/view/header-context-menu.ts
 // 表头（行/列）右键菜单逻辑
@@ -18,6 +19,18 @@ interface HeaderContextMenuOptions {
   selectColumn?: (colIndex: number) => void;
   clearSelection?: () => void;
   onMenuClose?: () => void;
+  // Fork enhancements
+  onSortColumn?: (colIndex: number, direction: 'asc' | 'desc') => void;
+  onClearSort?: () => void;
+  onHighlightRow?: (rowIndex: number, color: HighlightColor | null) => void;
+  onHighlightColumn?: (colIndex: number, color: HighlightColor | null) => void;
+  onCopyRow?: (rowIndex: number) => void;
+}
+
+interface MenuItem {
+  label: string;
+  onClick: () => void;
+  separator?: boolean;
 }
 
 class MenuManager {
@@ -25,7 +38,7 @@ class MenuManager {
   outsideHandler: ((e: MouseEvent) => void) | null = null;
   keyHandler: ((e: KeyboardEvent) => void) | null = null;
 
-  showMenu(items: { label: string; onClick: () => void }[], x: number, y: number, onClose?: () => void) {
+  showMenu(items: MenuItem[], x: number, y: number, onClose?: () => void) {
     this.closeMenu();
     this.menuEl = document.body.createDiv({ cls: 'csv-header-context-menu menu' });
     Object.assign(this.menuEl.style, {
@@ -36,10 +49,18 @@ class MenuManager {
       minWidth: '160px',
     });
     items.forEach(item => {
+      if (item.separator) {
+        this.menuEl!.createDiv({ cls: 'csv-header-context-menu-separator' });
+        return;
+      }
       const div = this.menuEl!.createDiv({
         cls: 'menu-item csv-header-context-menu-item',
         text: i18n.t(item.label) || item.label,
       });
+      if (item.label.startsWith('colors.')) {
+        const colorKey = item.label.split('.')[1];
+        div.addClass(`csv-color-dot-${colorKey}`);
+      }
       Object.assign(div.style, {
         padding: '6px 18px',
         cursor: 'pointer',
@@ -91,13 +112,32 @@ export function setupHeaderContextMenu(tableEl: HTMLElement, options: HeaderCont
       const rowIndex = Number(tr.dataset.row);
       if (Number.isNaN(rowIndex)) return;
       if (options.selectRow) options.selectRow(rowIndex);
-      const items = [
+      const items: MenuItem[] = [
         { label: 'contextMenu.insertRowAbove', onClick: () => options.onInsertRowAbove(rowIndex) },
         { label: 'contextMenu.insertRowBelow', onClick: () => options.onInsertRowBelow(rowIndex) },
         { label: 'contextMenu.deleteRow', onClick: () => options.onDeleteRow(rowIndex) },
         { label: 'contextMenu.moveRowUp', onClick: () => options.onMoveRowUp(rowIndex) },
         { label: 'contextMenu.moveRowDown', onClick: () => options.onMoveRowDown(rowIndex) },
       ];
+      if (options.onCopyRow) {
+        items.push(
+          { label: '', onClick: () => {}, separator: true },
+          { label: 'contextMenu.copyRow', onClick: () => options.onCopyRow!(rowIndex) }
+        );
+      }
+      if (options.onHighlightRow) {
+        items.push({ label: '', onClick: () => {}, separator: true });
+        for (const color of HIGHLIGHT_COLORS) {
+          items.push({
+            label: `colors.${color}`,
+            onClick: () => options.onHighlightRow!(rowIndex, color),
+          });
+        }
+        items.push({
+          label: 'contextMenu.clearHighlight',
+          onClick: () => options.onHighlightRow!(rowIndex, null),
+        });
+      }
       menuManager.showMenu(items, event.pageX, event.pageY, () => {
         if (options.clearSelection) options.clearSelection();
         if (options.onMenuClose) options.onMenuClose();
@@ -108,13 +148,38 @@ export function setupHeaderContextMenu(tableEl: HTMLElement, options: HeaderCont
       const colIndex = ths.indexOf(colNumberCell);
       if (colIndex < 0) return;
       if (options.selectColumn) options.selectColumn(colIndex);
-      const items = [
+      const items: MenuItem[] = [
         { label: 'contextMenu.insertColLeft', onClick: () => options.onInsertColLeft(colIndex) },
         { label: 'contextMenu.insertColRight', onClick: () => options.onInsertColRight(colIndex) },
         { label: 'contextMenu.deleteCol', onClick: () => options.onDeleteCol(colIndex) },
         { label: 'contextMenu.moveColLeft', onClick: () => options.onMoveColLeft(colIndex) },
         { label: 'contextMenu.moveColRight', onClick: () => options.onMoveColRight(colIndex) },
       ];
+      if (options.onSortColumn || options.onHighlightColumn) {
+        items.push({ label: '', onClick: () => {}, separator: true });
+        if (options.onSortColumn) {
+          items.push(
+            { label: 'contextMenu.sortAsc', onClick: () => options.onSortColumn!(colIndex, 'asc') },
+            { label: 'contextMenu.sortDesc', onClick: () => options.onSortColumn!(colIndex, 'desc') }
+          );
+          if (options.onClearSort) {
+            items.push({ label: 'contextMenu.clearSort', onClick: () => options.onClearSort!() });
+          }
+        }
+        if (options.onHighlightColumn) {
+          items.push({ label: '', onClick: () => {}, separator: true });
+          for (const color of HIGHLIGHT_COLORS) {
+            items.push({
+              label: `colors.${color}`,
+              onClick: () => options.onHighlightColumn!(colIndex, color),
+            });
+          }
+          items.push({
+            label: 'contextMenu.clearHighlight',
+            onClick: () => options.onHighlightColumn!(colIndex, null),
+          });
+        }
+      }
       menuManager.showMenu(items, event.pageX, event.pageY, () => {
         if (options.clearSelection) options.clearSelection();
         if (options.onMenuClose) options.onMenuClose();

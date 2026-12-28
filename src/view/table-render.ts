@@ -2,6 +2,7 @@ import { TableUtils } from "../utils/table-utils";
 import { i18n } from "../i18n";
 import { setIcon } from "obsidian";
 import { containsUrl, createUrlDisplay } from "../utils/url-utils";
+import { HighlightColor, SortState } from "../utils/table-view-state";
 
 export interface TableRenderOptions {
   tableData: string[][];
@@ -44,6 +45,16 @@ export interface TableRenderOptions {
   stickyColumns?: Set<number>;
   toggleRowSticky?: (rowIndex: number) => void;
   toggleColumnSticky?: (colIndex: number) => void;
+  /** Original row indices in display order (after filtering/sorting). */
+  displayRows?: number[];
+  /** Current sort state, used to render the sort indicator on column headers. */
+  sortState?: SortState | null;
+  /** Clicking the sort button on a column header cycles asc -> desc -> none. */
+  onCycleSort?: (colIndex: number) => void;
+  /** Original row index -> highlight color. */
+  rowColors?: Record<number, HighlightColor>;
+  /** Original column index -> highlight color. */
+  colColors?: Record<number, HighlightColor>;
 }
 
 /**
@@ -86,6 +97,11 @@ export function renderTable(options: TableRenderOptions) {
     stickyColumns,
     toggleRowSticky,
     toggleColumnSticky,
+    displayRows,
+    sortState,
+    onCycleSort,
+    rowColors,
+    colColors,
   } = options;
 
   // 插入/删除行列按钮目前在 styles.css 里被 display:none 隐藏（见 docs/button-visibility.md）。
@@ -165,6 +181,35 @@ export function renderTable(options: TableRenderOptions) {
         th.ondblclick = (e) => {
           e.stopPropagation();
           onEditHeader(index);
+        };
+      }
+
+      // 排序列指示器与排序按钮
+      if (sortState?.col === index) {
+        th.classList.add(sortState.direction === "asc" ? "csv-sorted-asc" : "csv-sorted-desc");
+        const indicator = th.createSpan({ cls: "csv-sort-indicator" });
+        indicator.textContent = sortState.direction === "asc" ? "▲" : "▼";
+      }
+      if (colColors?.[index]) {
+        th.classList.add(`csv-col-highlight-${colColors[index]}`);
+      }
+      if (onCycleSort) {
+        const isSorted = sortState?.col === index;
+        const sortBtn = th.createEl("button", {
+          cls: `csv-sort-btn ${isSorted ? "sorted" : ""}`,
+          attr: {
+            title: isSorted
+              ? i18n.t("buttons.sortCycle")
+              : i18n.t("buttons.sortColumn"),
+            "aria-label": i18n.t("buttons.sortColumn"),
+          },
+        });
+        setIcon(sortBtn, isSorted
+          ? (sortState?.direction === "asc" ? "arrow-up" : "arrow-down")
+          : "arrow-up-down");
+        sortBtn.onclick = (e) => {
+          e.stopPropagation();
+          onCycleSort(index);
         };
       }
 
@@ -253,6 +298,12 @@ export function renderTable(options: TableRenderOptions) {
   const lastRowIndex = virtualWindow
     ? Math.min(tableData.length, virtualWindow.end)
     : tableData.length;
+  // 排序/筛选后按 displayRows 的顺序与原行号渲染；虚拟窗口此时关闭。
+  const rowIndices = displayRows
+    ? virtualWindow
+      ? displayRows.slice(Math.max(0, virtualWindow.start - bodyStart), Math.max(0, virtualWindow.end - bodyStart))
+      : displayRows
+    : Array.from({ length: Math.max(0, lastRowIndex - firstRowIndex) }, (_, k) => firstRowIndex + k);
   const totalColumns = (tableData[0]?.length || 0) + 1; // 含行号列
 
   const createSpacerRow = (height: number) => {
@@ -269,10 +320,11 @@ export function renderTable(options: TableRenderOptions) {
   if (virtualWindow) createSpacerRow(virtualWindow.topPad);
 
   // 从窗口起点开始，包括第一行
-  for (let i = firstRowIndex; i < lastRowIndex; i++) {
+  for (const i of rowIndices) {
     const row = tableData[i];
+    const rowColor = rowColors?.[i];
     const tableRow = tableBody.createEl("tr", {
-      cls: "csv-data-row",
+      cls: `csv-data-row${rowColor ? ` csv-row-highlight-${rowColor}` : ""}`,
       attr: { "data-row": String(i) },
     });
     const rowNumberCell = tableRow.createEl("td", { cls: "csv-row-number", attr: { draggable: "true" } });
@@ -351,8 +403,9 @@ export function renderTable(options: TableRenderOptions) {
       }
     }
     row.forEach((cell, j) => {
+      const colColor = colColors?.[j];
       const td = tableRow.createEl("td", {
-        cls: "csv-cell",
+        cls: `csv-cell${colColor ? ` csv-col-highlight-${colColor}` : ""}`,
         attr: {
           style: `width: ${columnWidths[j] || 100}px`,
           "data-row": String(i),
