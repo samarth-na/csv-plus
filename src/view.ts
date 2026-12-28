@@ -24,6 +24,7 @@ import { computeVirtualWindow, offsetVirtualWindow } from "./utils/virtual-windo
 import {
 	FileViewState,
 	HighlightColor,
+	HIGHLIGHT_COLORS,
 	SortState,
 	getDisplayRows,
 	normalizeViewState,
@@ -542,6 +543,19 @@ export class CSVView extends TextFileView {
 			state.colColors = map;
 		});
 		this.refresh();
+	}
+
+	/** Apply a toolbar color swatch to the currently selected row or column. */
+	private applyHighlightToSelection(color: HighlightColor | null) {
+		const row = this.highlightManager?.getSelectedRow() ?? -1;
+		const col = this.highlightManager?.getSelectedCol() ?? -1;
+		if (row >= 0) {
+			this.setRowColor(row, color);
+		} else if (col >= 0) {
+			this.setColumnColor(col, color);
+		} else {
+			new Notice("Click a row number or column header first, then pick a color.");
+		}
 	}
 
 	private setFilter(query: string, col: number | null) {
@@ -1271,6 +1285,25 @@ export class CSVView extends TextFileView {
 				.onClick(() => this.toggleFirstRowAsHeader());
 			this.headerToggleButton.buttonEl.classList.add("csv-header-toggle");
 			this.updateHeaderToggleButton();
+
+			// Fork: 工具栏高亮色板（先点行号或列头选中，再点色块着色）
+			const highlightBar = buttonsGroup.createDiv({ cls: "csv-highlight-toolbar" });
+			highlightBar.createSpan({ cls: "csv-highlight-label", text: "Color:" });
+			for (const color of HIGHLIGHT_COLORS) {
+				const swatch = highlightBar.createEl("button", {
+					cls: `csv-color-swatch csv-color-swatch-${color}`,
+					attr: {
+						title: i18n.t(`colors.${color}`),
+						"aria-label": i18n.t(`colors.${color}`),
+					},
+				});
+				swatch.onclick = () => this.applyHighlightToSelection(color);
+			}
+			const clearSwatch = highlightBar.createEl("button", {
+				cls: "csv-color-swatch csv-color-swatch-clear",
+				attr: { title: i18n.t("contextMenu.clearHighlight"), text: "×" },
+			});
+			clearSwatch.onclick = () => this.applyHighlightToSelection(null);
 
 			// 紧凑型：分隔符下拉（放在重置按钮旁，便于快速切换），使用简短的Label
 			const delimiterContainer = buttonsGroup.createDiv({ cls: 'csv-delimiter-compact' });
