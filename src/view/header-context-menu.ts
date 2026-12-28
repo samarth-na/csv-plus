@@ -25,6 +25,7 @@ interface HeaderContextMenuOptions {
   onHighlightRow?: (rowIndex: number, color: HighlightColor | null) => void;
   onHighlightColumn?: (colIndex: number, color: HighlightColor | null) => void;
   onCopyRow?: (rowIndex: number) => void;
+  onHideRow?: (rowIndex: number) => void;
 }
 
 interface MenuItem {
@@ -119,11 +120,14 @@ export function setupHeaderContextMenu(tableEl: HTMLElement, options: HeaderCont
         { label: 'contextMenu.moveRowUp', onClick: () => options.onMoveRowUp(rowIndex) },
         { label: 'contextMenu.moveRowDown', onClick: () => options.onMoveRowDown(rowIndex) },
       ];
-      if (options.onCopyRow) {
-        items.push(
-          { label: '', onClick: () => {}, separator: true },
-          { label: 'contextMenu.copyRow', onClick: () => options.onCopyRow!(rowIndex) }
-        );
+      if (options.onCopyRow || options.onHideRow) {
+        items.push({ label: '', onClick: () => {}, separator: true });
+        if (options.onCopyRow) {
+          items.push({ label: 'contextMenu.copyRow', onClick: () => options.onCopyRow!(rowIndex) });
+        }
+        if (options.onHideRow) {
+          items.push({ label: 'contextMenu.hideRow', onClick: () => options.onHideRow!(rowIndex) });
+        }
       }
       if (options.onHighlightRow) {
         items.push({ label: '', onClick: () => {}, separator: true });

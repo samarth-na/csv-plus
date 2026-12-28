@@ -129,6 +129,11 @@ export class CSVView extends TextFileView {
 	private filterInput: HTMLInputElement | null = null;
 	private filterColumnSelect: HTMLSelectElement | null = null;
 	private filterClearButton: ButtonComponent | null = null;
+	private colorPopoverEl: HTMLElement | null = null;
+	private colorPopoverOutsideHandler: ((e: MouseEvent) => void) | null = null;
+	private colorPopoverKeyHandler: ((e: KeyboardEvent) => void) | null = null;
+	private showHiddenRowsButton: ButtonComponent | null = null;
+	private cleanViewButton: HTMLElement | null = null;
 
 	constructor(leaf: WorkspaceLeaf) {
 		super(leaf);
@@ -269,13 +274,14 @@ export class CSVView extends TextFileView {
 			this.tableData = [[""]];
 		}
 
-		// Fork: 排序/筛选只改变显示行顺序，不改写 tableData
+		// Fork: 排序/筛选/隐藏行只改变显示行顺序与集合，不改写 tableData
 		const displayRows = this.hasViewModifiers()
 			? getDisplayRows(
 					this.tableData,
 					this.getHeaderRowOffset(),
 					this.viewState.sort ?? null,
-					this.viewState.filter ?? null
+					this.viewState.filter ?? null,
+					this.viewState.hiddenRows
 			  )
 			: undefined;
 
@@ -293,6 +299,8 @@ export class CSVView extends TextFileView {
 			onCycleSort: (col) => this.cycleColumnSort(col),
 			rowColors: this.viewState.rowColors,
 			colColors: this.viewState.colColors,
+			hiddenRows: this.viewState.hiddenRows,
+			onHideRow: (row) => this.hideRow(row),
 			firstRowAsHeader: this.firstRowAsHeader,
 			selectRow: (rowIndex) => this.highlightManager.selectRow(rowIndex),
 			selectColumn: (colIndex) => this.highlightManager.selectColumn(colIndex),
@@ -430,6 +438,7 @@ export class CSVView extends TextFileView {
 				onHighlightRow: (rowIdx, color) => this.setRowColor(rowIdx, color),
 				onHighlightColumn: (colIdx, color) => this.setColumnColor(colIdx, color),
 				onCopyRow: (rowIdx) => void this.copyRowAsTsv(rowIdx),
+				onHideRow: (rowIdx) => this.hideRow(rowIdx),
 			}
 		);
 
@@ -489,6 +498,8 @@ export class CSVView extends TextFileView {
 		this.stickyRows = new Set(this.viewState.pinnedRows ?? []);
 		this.stickyColumns = new Set(this.viewState.pinnedColumns ?? []);
 		this.syncFilterControls();
+		this.applyCleanView();
+		this.updateShowHiddenRowsButton();
 	}
 
 	/** 修改并持久化当前文件的视图状态（只影响视图，不写 CSV） */
@@ -545,17 +556,195 @@ export class CSVView extends TextFileView {
 		this.refresh();
 	}
 
-	/** Apply a toolbar color swatch to the currently selected row or column. */
-	private applyHighlightToSelection(color: HighlightColor | null) {
+	/** Get the row or column currently selected via row number / column header click. */
+	private getColorTarget(): { row: number; col: number; current: HighlightColor | null } {
 		const row = this.highlightManager?.getSelectedRow() ?? -1;
 		const col = this.highlightManager?.getSelectedCol() ?? -1;
+		const current =
+			row >= 0
+				? (this.viewState.rowColors?.[row] ?? null)
+				: col >= 0
+				? (this.viewState.colColors?.[col] ?? null)
+				: null;
+		return { row, col, current };
+	}
+
+	private applyColorToSelection(color: HighlightColor | null) {
+		const { row, col, current } = this.getColorTarget();
 		if (row >= 0) {
-			this.setRowColor(row, color);
+			this.setRowColor(row, color === current ? null : color);
 		} else if (col >= 0) {
-			this.setColumnColor(col, color);
+			this.setColumnColor(col, color === current ? null : color);
 		} else {
-			new Notice("Click a row number or column header first, then pick a color.");
+			new Notice(i18n.t("buttons.noSelection"));
+			return;
 		}
+		if (this.colorPopoverEl) this.renderColorPopover();
+	}
+
+	private clearAllSelectionColors() {
+		const { row, col } = this.getColorTarget();
+		if (row >= 0) this.setRowColor(row, null);
+		else if (col >= 0) this.setColumnColor(col, null);
+		else {
+			this.changeViewState((state) => {
+				state.rowColors = {};
+				state.colColors = {};
+			});
+			this.refresh();
+		}
+		if (this.colorPopoverEl) this.renderColorPopover();
+	}
+
+	private closeColorPopover() {
+		this.colorPopoverEl?.remove();
+		this.colorPopoverEl = null;
+		if (this.colorPopoverOutsideHandler) {
+			document.removeEventListener("mousedown", this.colorPopoverOutsideHandler);
+			this.colorPopoverOutsideHandler = null;
+		}
+		if (this.colorPopoverKeyHandler) {
+			document.removeEventListener("keydown", this.colorPopoverKeyHandler);
+			this.colorPopoverKeyHandler = null;
+		}
+	}
+
+	private toggleColorPopover(anchor?: HTMLElement) {
+		if (this.colorPopoverEl) {
+			this.closeColorPopover();
+			return;
+		}
+		const popover = document.body.createDiv({ cls: "csv-color-popover menu" });
+		this.colorPopoverEl = popover;
+		const rect = (anchor || this.contentEl).getBoundingClientRect();
+		popover.setCssStyles({
+			position: "fixed",
+			left: `${Math.max(8, Math.min(rect.left, window.innerWidth - 270))}px`,
+			top: `${Math.min(rect.bottom + 4, window.innerHeight - 300)}px`,
+		});
+		this.renderColorPopover();
+
+		this.colorPopoverOutsideHandler = (e: MouseEvent) => {
+			const target = e.target as Node;
+			if (
+				this.colorPopoverEl &&
+				!this.colorPopoverEl.contains(target) &&
+				!anchor?.contains(target)
+			) {
+				this.closeColorPopover();
+			}
+		};
+		this.colorPopoverKeyHandler = (e: KeyboardEvent) => {
+			if (e.key === "Escape") this.closeColorPopover();
+		};
+		window.setTimeout(() => {
+			if (this.colorPopoverOutsideHandler) {
+				document.addEventListener("mousedown", this.colorPopoverOutsideHandler);
+			}
+			if (this.colorPopoverKeyHandler) {
+				document.addEventListener("keydown", this.colorPopoverKeyHandler);
+			}
+		}, 0);
+	}
+
+	private renderColorPopover() {
+		const popover = this.colorPopoverEl;
+		if (!popover) return;
+		popover.empty();
+		const { row, col, current } = this.getColorTarget();
+
+		const title = popover.createDiv({ cls: "csv-color-popover-title" });
+		if (row >= 0) title.textContent = i18n.t("buttons.selectedRow", { row: row + 1 });
+		else if (col >= 0) title.textContent = i18n.t("buttons.selectedColumn", { col: this.getColumnLabel(col) });
+		else title.textContent = i18n.t("buttons.noSelection");
+
+		const grid = popover.createDiv({ cls: "csv-color-popover-grid" });
+		for (const color of HIGHLIGHT_COLORS) {
+			const swatch = grid.createEl("button", {
+				cls: `csv-color-swatch csv-color-swatch-${color}${current === color ? " is-applied" : ""}`,
+				attr: {
+					title: current === color
+						? i18n.t("buttons.removeColor", { color: i18n.t(`colors.${color}`) })
+						: i18n.t(`colors.${color}`),
+					"aria-label": i18n.t(`colors.${color}`),
+				},
+			});
+			swatch.onclick = () => this.applyColorToSelection(color);
+		}
+
+		if (current) {
+			const applied = popover.createDiv({ cls: "csv-color-popover-applied" });
+			applied.createSpan({ text: i18n.t("buttons.appliedColors") + ": " });
+			const chip = applied.createEl("button", {
+				cls: `csv-color-chip csv-color-swatch-${current}`,
+				attr: { title: i18n.t("buttons.removeColor", { color: i18n.t(`colors.${current}`) }) },
+			});
+			chip.createSpan({ text: i18n.t(`colors.${current}`) });
+			chip.createSpan({ cls: "csv-color-chip-remove", text: " ×" });
+			chip.onclick = () => this.applyColorToSelection(null);
+		}
+
+		const clearBtn = popover.createEl("button", {
+			cls: "csv-color-popover-clear",
+			text: i18n.t("buttons.clearAllColors"),
+		});
+		clearBtn.onclick = () => this.clearAllSelectionColors();
+	}
+
+	// ================= Fork: 隐藏行 / 纯净视图 =================
+
+	private hideRow(rowIndex: number) {
+		const hidden = new Set(this.viewState.hiddenRows ?? []);
+		hidden.add(rowIndex);
+		this.changeViewState((state) => {
+			state.hiddenRows = Array.from(hidden);
+		});
+		this.highlightManager?.clearSelection();
+		this.refresh();
+		this.updateShowHiddenRowsButton();
+		if (this.colorPopoverEl) this.renderColorPopover();
+	}
+
+	private showAllHiddenRows() {
+		this.changeViewState((state) => {
+			state.hiddenRows = [];
+		});
+		this.refresh();
+		this.updateShowHiddenRowsButton();
+	}
+
+	private updateShowHiddenRowsButton() {
+		const btn = this.showHiddenRowsButton?.buttonEl;
+		if (!btn) return;
+		const count = this.viewState.hiddenRows?.length ?? 0;
+		btn.style.display = count > 0 ? "" : "none";
+		btn.textContent = i18n.t("buttons.showHiddenRows", { count });
+	}
+
+	private applyCleanView() {
+		this.contentEl?.classList.toggle("csv-clean-view", !!this.viewState.cleanView);
+		if (this.cleanViewButton) {
+			setIcon(
+				this.cleanViewButton,
+				this.viewState.cleanView ? "eye" : "eye-off"
+			);
+			this.cleanViewButton.setAttribute(
+				"aria-label",
+				i18n.t(this.viewState.cleanView ? "buttons.cleanViewOn" : "buttons.cleanViewOff")
+			);
+			this.cleanViewButton.title = i18n.t(
+				this.viewState.cleanView ? "buttons.cleanViewOn" : "buttons.cleanViewOff"
+			);
+			this.cleanViewButton.classList.toggle("is-active", !!this.viewState.cleanView);
+		}
+	}
+
+	private toggleCleanView() {
+		this.closeColorPopover();
+		this.changeViewState((state) => {
+			state.cleanView = !this.viewState.cleanView;
+		});
+		this.applyCleanView();
 	}
 
 	private setFilter(query: string, col: number | null) {
@@ -821,9 +1010,13 @@ export class CSVView extends TextFileView {
 		);
 	}
 
-	/** 是否处于排序或筛选状态（此时按 displayRows 渲染，关闭行虚拟化） */
+	/** 是否处于排序/筛选/隐藏行状态（此时按 displayRows 渲染，关闭行虚拟化） */
 	private hasViewModifiers(): boolean {
-		return !!this.viewState.sort || !!this.viewState.filter?.query?.trim();
+		return (
+			!!this.viewState.sort ||
+			!!this.viewState.filter?.query?.trim() ||
+			!!this.viewState.hiddenRows?.length
+		);
 	}
 
 	/** 根据当前滚动位置算出要渲染的行窗口 */
@@ -1175,6 +1368,19 @@ export class CSVView extends TextFileView {
 			// Clear the content element first
 			this.contentEl.empty();
 
+			// Fork: 视图操作区的「纯净视图」切换按钮（始终可见，用于退出纯净视图）
+			const actionsElForClean = this.headerEl?.querySelector?.('.view-actions');
+			if (actionsElForClean && !actionsElForClean.querySelector('.csv-clean-view-toggle')) {
+				const cleanBtn = actionsElForClean.createEl('button', {
+					cls: 'clickable-icon csv-clean-view-toggle',
+					attr: { 'aria-label': i18n.t('buttons.cleanViewOff') },
+				});
+				setIcon(cleanBtn, 'eye-off');
+				cleanBtn.title = i18n.t('buttons.cleanViewOff');
+				cleanBtn.onclick = () => this.toggleCleanView();
+				this.cleanViewButton = cleanBtn;
+			}
+
 			// 创建操作区
 			this.operationEl = this.contentEl.createDiv({
 				cls: "csv-operations",
@@ -1286,24 +1492,19 @@ export class CSVView extends TextFileView {
 			this.headerToggleButton.buttonEl.classList.add("csv-header-toggle");
 			this.updateHeaderToggleButton();
 
-			// Fork: 工具栏高亮色板（先点行号或列头选中，再点色块着色）
-			const highlightBar = buttonsGroup.createDiv({ cls: "csv-highlight-toolbar" });
-			highlightBar.createSpan({ cls: "csv-highlight-label", text: "Color:" });
-			for (const color of HIGHLIGHT_COLORS) {
-				const swatch = highlightBar.createEl("button", {
-					cls: `csv-color-swatch csv-color-swatch-${color}`,
-					attr: {
-						title: i18n.t(`colors.${color}`),
-						"aria-label": i18n.t(`colors.${color}`),
-					},
-				});
-				swatch.onclick = () => this.applyHighlightToSelection(color);
-			}
-			const clearSwatch = highlightBar.createEl("button", {
-				cls: "csv-color-swatch csv-color-swatch-clear",
-				attr: { title: i18n.t("contextMenu.clearHighlight"), text: "×" },
-			});
-			clearSwatch.onclick = () => this.applyHighlightToSelection(null);
+			// Fork: 工具栏颜色面板按钮（12 色，可单独移除已应用的颜色）
+			const colorButton = new ButtonComponent(buttonsGroup)
+				.setButtonText(i18n.t("buttons.colorPalette"))
+				.setIcon("palette")
+				.onClick(() => this.toggleColorPopover(colorButton.buttonEl));
+			colorButton.buttonEl.classList.add("csv-color-palette-btn");
+
+			// Fork: 显示已隐藏行按钮（仅在有隐藏行时出现）
+			this.showHiddenRowsButton = new ButtonComponent(buttonsGroup)
+				.setIcon("eye")
+				.onClick(() => this.showAllHiddenRows());
+			this.showHiddenRowsButton.buttonEl.classList.add("csv-show-hidden-btn");
+			this.showHiddenRowsButton.buttonEl.style.display = "none";
 
 			// 紧凑型：分隔符下拉（放在重置按钮旁，便于快速切换），使用简短的Label
 			const delimiterContainer = buttonsGroup.createDiv({ cls: 'csv-delimiter-compact' });
@@ -1504,6 +1705,8 @@ export class CSVView extends TextFileView {
 			this.refresh();
 			this.refreshFilterColumnOptions();
 			this.syncFilterControls();
+			this.updateShowHiddenRowsButton();
+			this.applyCleanView();
 
 			// 新增：点击表格空白或单元格时取消行/列选中
 			if (this.tableEl) {
@@ -1584,6 +1787,7 @@ export class CSVView extends TextFileView {
 	}
 
 	async onClose() {
+		this.closeColorPopover();
 		// 移除自定义样式
 		const styleEl = document.head.querySelector("#csv-edit-bar-styles");
 		if (styleEl) styleEl.remove();

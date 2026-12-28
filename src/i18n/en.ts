@@ -16,14 +16,31 @@ export const enUS = {
     sortCycle: 'Sort ascending / descending / original',
     filterPlaceholder: 'Filter rows...',
     filterAllColumns: 'All columns',
-    clearFilter: 'Clear filter'
+    clearFilter: 'Clear filter',
+    cleanViewOn: 'Exit clean view (show editing controls)',
+    cleanViewOff: 'Clean view (hide editing controls)',
+    showHiddenRows: 'Show hidden rows ({count})',
+    colorPalette: 'Colors',
+    selectedRow: 'Selected row {row}',
+    selectedColumn: 'Selected column {col}',
+    noSelection: 'Select a row number or column header first',
+    appliedColors: 'Applied colors',
+    clearAllColors: 'Clear all colors',
+    removeColor: 'Remove {color}'
   },
   colors: {
     blue: 'Highlight blue',
     green: 'Highlight green',
     amber: 'Highlight amber',
     red: 'Highlight red',
-    purple: 'Highlight purple'
+    purple: 'Highlight purple',
+    cyan: 'Highlight cyan',
+    teal: 'Highlight teal',
+    pink: 'Highlight pink',
+    orange: 'Highlight orange',
+    lime: 'Highlight lime',
+    indigo: 'Highlight indigo',
+    gray: 'Highlight gray'
   },
   editBar: {
     placeholder: 'Edit selected cell...'
@@ -65,7 +82,8 @@ export const enUS = {
     sortAsc: 'Sort A → Z (ascending)',
     sortDesc: 'Sort Z → A (descending)',
     clearSort: 'Clear sort',
-    clearHighlight: 'Clear highlight'
+    clearHighlight: 'Clear highlight',
+    hideRow: 'Hide this row'
   }
   ,
   commands: {

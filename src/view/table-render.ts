@@ -55,6 +55,10 @@ export interface TableRenderOptions {
   rowColors?: Record<number, HighlightColor>;
   /** Original column index -> highlight color. */
   colColors?: Record<number, HighlightColor>;
+  /** Original row indices hidden from display (never removed from the file). */
+  hiddenRows?: number[];
+  /** Clicking the eye-off button on a row number hides that row from the view. */
+  onHideRow?: (rowIndex: number) => void;
 }
 
 /**
@@ -102,6 +106,7 @@ export function renderTable(options: TableRenderOptions) {
     onCycleSort,
     rowColors,
     colColors,
+    onHideRow,
   } = options;
 
   // 插入/删除行列按钮目前在 styles.css 里被 display:none 隐藏（见 docs/button-visibility.md）。
@@ -345,6 +350,18 @@ export function renderTable(options: TableRenderOptions) {
       pinBtn.onclick = (e) => {
         e.stopPropagation();
         toggleRowSticky(i);
+      };
+    }
+    // 隐藏行按钮（只影响视图，可从工具栏恢复）
+    if (onHideRow) {
+      const hideBtn = rowNumberCell.createEl("button", {
+        cls: "csv-row-hide-btn",
+        attr: { title: "Hide row", "aria-label": "Hide row" },
+      });
+      setIcon(hideBtn, "eye-off");
+      hideBtn.onclick = (e) => {
+        e.stopPropagation();
+        onHideRow(i);
       };
     }
     // 拖拽排序事件

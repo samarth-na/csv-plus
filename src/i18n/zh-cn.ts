@@ -18,14 +18,31 @@ export const zhCN = {
     sortCycle: '升序 / 降序 / 恢复原序',
     filterPlaceholder: '筛选行...',
     filterAllColumns: '所有列',
-    clearFilter: '清除筛选'
+    clearFilter: '清除筛选',
+    cleanViewOn: '退出纯净视图（显示编辑控件）',
+    cleanViewOff: '纯净视图（隐藏编辑控件）',
+    showHiddenRows: '显示隐藏行（{count}）',
+    colorPalette: '颜色',
+    selectedRow: '已选行 {row}',
+    selectedColumn: '已选列 {col}',
+    noSelection: '请先点击行号或列头',
+    appliedColors: '已应用的颜色',
+    clearAllColors: '清除所有颜色',
+    removeColor: '移除{color}'
   },
   colors: {
     blue: '高亮蓝色',
     green: '高亮绿色',
     amber: '高亮琥珀色',
     red: '高亮红色',
-    purple: '高亮紫色'
+    purple: '高亮紫色',
+    cyan: '高亮青色',
+    teal: '高亮蓝绿色',
+    pink: '高亮粉色',
+    orange: '高亮橙色',
+    lime: '高亮浅绿色',
+    indigo: '高亮靛蓝色',
+    gray: '高亮灰色'
   },
   editBar: {
     placeholder: '编辑选中单元格...'
@@ -67,7 +84,8 @@ export const zhCN = {
     sortAsc: '升序排序 (A → Z)',
     sortDesc: '降序排序 (Z → A)',
     clearSort: '清除排序',
-    clearHighlight: '清除高亮'
+    clearHighlight: '清除高亮',
+    hideRow: '隐藏本行'
   }
   ,
   commands: {

@@ -18,7 +18,19 @@ export interface FilterState {
 	col: number | null;
 }
 
-export type HighlightColor = "blue" | "green" | "amber" | "red" | "purple";
+export type HighlightColor =
+	| "blue"
+	| "green"
+	| "amber"
+	| "red"
+	| "purple"
+	| "cyan"
+	| "teal"
+	| "pink"
+	| "orange"
+	| "lime"
+	| "indigo"
+	| "gray";
 
 export const HIGHLIGHT_COLORS: HighlightColor[] = [
 	"blue",
@@ -26,6 +38,13 @@ export const HIGHLIGHT_COLORS: HighlightColor[] = [
 	"amber",
 	"red",
 	"purple",
+	"cyan",
+	"teal",
+	"pink",
+	"orange",
+	"lime",
+	"indigo",
+	"gray",
 ];
 
 export interface FileViewState {
@@ -38,6 +57,10 @@ export interface FileViewState {
 	/** pinned rows/columns are persisted alongside the rest of the view state */
 	pinnedRows?: number[];
 	pinnedColumns?: number[];
+	/** original row indices hidden from the view (never deleted from the file) */
+	hiddenRows?: number[];
+	/** hide all editing controls for a clean read-only view */
+	cleanView?: boolean;
 }
 
 /** Case-insensitive natural comparison: numeric values compare as numbers. */
@@ -62,13 +85,16 @@ export function getDisplayRows(
 	tableData: string[][],
 	startRow: number,
 	sort?: SortState | null,
-	filter?: FilterState | null
+	filter?: FilterState | null,
+	hiddenRows?: number[] | Set<number>
 ): number[] {
 	const start = Math.max(0, startRow);
 	const query = filter?.query?.trim().toLowerCase() || "";
+	const hidden = hiddenRows instanceof Set ? hiddenRows : new Set(hiddenRows ?? []);
 	const indices: number[] = [];
 
 	for (let i = start; i < tableData.length; i++) {
+		if (hidden.has(i)) continue;
 		const row = tableData[i] || [];
 		if (query) {
 			const cells =
@@ -136,6 +162,12 @@ export function normalizeViewState(raw: unknown): FileViewState {
 	}
 	if (Array.isArray(state.pinnedColumns)) {
 		result.pinnedColumns = state.pinnedColumns.filter((n): n is number => typeof n === "number");
+	}
+	if (Array.isArray(state.hiddenRows)) {
+		result.hiddenRows = state.hiddenRows.filter((n): n is number => typeof n === "number");
+	}
+	if (typeof state.cleanView === "boolean") {
+		result.cleanView = state.cleanView;
 	}
 	return result;
 }

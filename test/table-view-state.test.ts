@@ -50,17 +50,26 @@ describe('table-view-state', () => {
 		).toEqual([1, 3]);
 	});
 
+	test('excludes hidden rows while keeping sorting and filtering', () => {
+		expect(getDisplayRows(table, 1, null, null, [2, 4])).toEqual([1, 3]);
+		expect(getDisplayRows(table, 1, { col: 1, direction: 'asc' }, null, [2])).toEqual([4, 1, 3]);
+	});
+
 	test('normalizeViewState discards invalid colors and malformed entries', () => {
 		const normalized = normalizeViewState({
 			sort: { col: 2, direction: 'desc' },
 			filter: { query: 'foo' },
-			rowColors: { '1': 'green', '2': 'not-a-color' },
+			rowColors: { '1': 'green', '2': 'not-a-color', '3': 'cyan' },
 			pinnedRows: [1, 'bad', 3],
+			hiddenRows: [2, 'bad'],
+			cleanView: true,
 		});
 		expect(normalized.sort).toEqual({ col: 2, direction: 'desc' });
 		expect(normalized.filter).toEqual({ query: 'foo', col: null });
-		expect(normalized.rowColors).toEqual({ 1: 'green' });
+		expect(normalized.rowColors).toEqual({ 1: 'green', 3: 'cyan' });
 		expect(normalized.pinnedRows).toEqual([1, 3]);
+		expect(normalized.hiddenRows).toEqual([2]);
+		expect(normalized.cleanView).toBe(true);
 		expect(normalizeViewState(null)).toEqual({});
 	});
 });
