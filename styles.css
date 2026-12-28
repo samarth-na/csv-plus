@@ -1433,3 +1433,40 @@ td input:focus {
 .csv-row-highlight-lime, .csv-col-highlight-lime { background-color: rgba(174, 213, 129, 0.22) !important; }
 .csv-row-highlight-indigo, .csv-col-highlight-indigo { background-color: rgba(121, 134, 203, 0.22) !important; }
 .csv-row-highlight-gray, .csv-col-highlight-gray { background-color: rgba(158, 158, 158, 0.25) !important; }
+
+/* Ensure swatch colors/sizes win over Obsidian's global button/menu styles */
+.csv-color-popover .csv-color-swatch {
+	width: 18px !important;
+	height: 18px !important;
+	padding: 0 !important;
+	border-radius: 50% !important;
+	border: 1px solid var(--background-modifier-border) !important;
+	box-shadow: none !important;
+	cursor: pointer;
+}
+.csv-color-popover .csv-color-swatch-blue { background-color: #5cabff !important; }
+.csv-color-popover .csv-color-swatch-green { background-color: #77ca61 !important; }
+.csv-color-popover .csv-color-swatch-amber { background-color: #e0b73d !important; }
+.csv-color-popover .csv-color-swatch-red { background-color: #f34545 !important; }
+.csv-color-popover .csv-color-swatch-purple { background-color: #da6fd5 !important; }
+.csv-color-popover .csv-color-swatch-cyan { background-color: #4dd0e1 !important; }
+.csv-color-popover .csv-color-swatch-teal { background-color: #26a69a !important; }
+.csv-color-popover .csv-color-swatch-pink { background-color: #f06292 !important; }
+.csv-color-popover .csv-color-swatch-orange { background-color: #ff9800 !important; }
+.csv-color-popover .csv-color-swatch-lime { background-color: #aed581 !important; }
+.csv-color-popover .csv-color-swatch-indigo { background-color: #7986cb !important; }
+.csv-color-popover .csv-color-swatch-gray { background-color: #9e9e9e !important; }
+
+/* Applied color chips keep their swatch color */
+.csv-color-popover .csv-color-chip.csv-color-swatch-blue { background-color: #5cabff !important; }
+.csv-color-popover .csv-color-chip.csv-color-swatch-green { background-color: #77ca61 !important; }
+.csv-color-popover .csv-color-chip.csv-color-swatch-amber { background-color: #e0b73d !important; }
+.csv-color-popover .csv-color-chip.csv-color-swatch-red { background-color: #f34545 !important; }
+.csv-color-popover .csv-color-chip.csv-color-swatch-purple { background-color: #da6fd5 !important; }
+.csv-color-popover .csv-color-chip.csv-color-swatch-cyan { background-color: #4dd0e1 !important; }
+.csv-color-popover .csv-color-chip.csv-color-swatch-teal { background-color: #26a69a !important; }
+.csv-color-popover .csv-color-chip.csv-color-swatch-pink { background-color: #f06292 !important; }
+.csv-color-popover .csv-color-chip.csv-color-swatch-orange { background-color: #ff9800 !important; }
+.csv-color-popover .csv-color-chip.csv-color-swatch-lime { background-color: #aed581 !important; }
+.csv-color-popover .csv-color-chip.csv-color-swatch-indigo { background-color: #7986cb !important; }
+.csv-color-popover .csv-color-chip.csv-color-swatch-gray { background-color: #9e9e9e !important; }

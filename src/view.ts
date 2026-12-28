@@ -614,7 +614,7 @@ export class CSVView extends TextFileView {
 			this.closeColorPopover();
 			return;
 		}
-		const popover = document.body.createDiv({ cls: "csv-color-popover menu" });
+		const popover = document.body.createDiv({ cls: "csv-color-popover" });
 		this.colorPopoverEl = popover;
 		const rect = (anchor || this.contentEl).getBoundingClientRect();
 		popover.setCssStyles({
