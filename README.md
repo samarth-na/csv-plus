@@ -1,8 +1,47 @@
 # CSV Plus
 
-Fork of [CSV Lite](https://github.com/LIUBINfighter/csv-lite) with view-only enhancements: multi-column sorting, conditional color rules, saved views, filter presets, column/row hiding, clean view, and copy/export.
+**CSV Plus** is a fork of **[CSV Lite](https://github.com/LIUBINfighter/csv-lite)** by **[Jay Bridge (LIUBINfighter)](https://github.com/LIUBINfighter)**, released under the same [MIT License](./LICENSE). All original CSV viewing/editing functionality comes from CSV Lite; the additions below are fork enhancements.
 
-Simple enough for csv, no more fancy function you need to learn and think!
+> Original project: https://github.com/LIUBINfighter/csv-lite (author: Jay Bridge / LIUBINfighter, DOI: 10.5281/zenodo.18447042)
+> This fork: https://github.com/samarth-na/csv-plus
+
+## What CSV Plus adds
+
+All enhancements are **view-only** — sorting, filtering, highlighting, hiding and saved views never rewrite your CSV file. The underlying file changes only when you explicitly edit cells or run row/column operations. View settings are stored per file in `.obsidian/plugins/csv-plus/data.json`.
+
+### Customize popup (Sort / Rules / Colors / Views / Export)
+A single **Customize** button in the toolbar opens a tabbed popup:
+
+- **Sort** — multi-column sorting with per-level column, Ascending/Descending, and comparison mode (**Natural**, **Numeric**, **Text**, **Date** including `DD/MM/YY`). Shift+click a column header's sort button to add a sort level; active sort indicators show `▲1`, `▲2`, etc.
+- **Rules** — conditional color rules, e.g. `status is new → green row`. Operators: `is`, `is not`, `contains`, `does not contain`, `starts with`, `is empty`, `>`, `<`, `matches regex`; apply to the **whole row** or **matching cells**; 12 colors; delete any rule. Later rules override earlier ones; manual colors take precedence.
+- **Colors** — 12-color palette (blue, green, amber, red, purple, cyan, teal, pink, orange, lime, indigo, gray) for the selected row or column; click an active swatch or the applied-color chip to remove it, or clear all colors.
+- **Views** — save/load/update/delete named snapshots of sort, filter, rules, colors, hidden rows, pinned lines and clean view; plus **filter presets** with one-click chips under the filter bar.
+- **Export** — copy visible (sorted/filtered) rows as **TSV** or a **Markdown table**, or export them to a new `.csv` file in the same folder.
+
+### Other additions
+- **Filter bar** — free-text filter across all columns or a single selected column.
+- **Row hiding** — hover a row number for the eye-off button (or right-click → "Hide this row"); restore via "Show hidden rows (N)".
+- **Clean view** — eye toggle in the view header hides all editing chrome for a clean read of the CSV.
+- **Pinned lines & active row highlight** — pinned rows/columns are remembered per file; the active/selected row is highlighted.
+- **Vim navigation & Visual mode** — toggle via the `Vim` toolbar button or command palette **`CSV Plus: Toggle Vim navigation`**:
+  - Normal: `h/j/k/l` or arrows, `0`/`$` first/last column, `gg`/`G` first/last visible row, `i`/`Enter` edit cell, `/` focus filter, `Esc` from insert commits and returns to normal.
+  - Visual: `v` rectangular cell selection, `V` full-row selection, `y` yank as TSV, `d` clear selected cells (undoable), `Esc` exit.
+- **Hover-only column sort button** — column header sort arrows appear on hover; active sort indicators stay visible.
+- **Plugin id `csv-plus` (v1.9.0)** — separate from community `csv-lite` so Obsidian plugin updates cannot overwrite this fork.
+
+### Build from source
+```bash
+npm ci
+npm run build   # tsc + esbuild -> main.js
+npm test        # jest
+```
+Copy `main.js`, `styles.css`, and `manifest.json` to `<vault>/.obsidian/plugins/csv-plus/`, then enable **CSV Plus** in Obsidian settings.
+
+## Credits
+
+CSV Plus is built directly on [CSV Lite](https://github.com/LIUBINfighter/csv-lite), created by **Jay Bridge ([@LIUBINfighter](https://github.com/LIUBINfighter))**, licensed under the MIT License. Original README and upstream documentation follow below.
+
+---
 
 [中文版本 Readme](./README_zh.md)
 
