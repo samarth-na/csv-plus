@@ -7,10 +7,18 @@
 
 export type SortDirection = "asc" | "desc";
 
+export type SortMode = "natural" | "numeric" | "text" | "date";
+
+export const SORT_MODES: SortMode[] = ["natural", "numeric", "text", "date"];
+
 export interface SortState {
 	col: number;
 	direction: SortDirection;
+	mode?: SortMode;
 }
+
+/** One level of a multi-column sort. */
+export type SortLevel = SortState;
 
 export interface FilterState {
 	query: string;
@@ -47,8 +55,33 @@ export const HIGHLIGHT_COLORS: HighlightColor[] = [
 	"gray",
 ];
 
+export type ColorRuleOperator =
+	| "is"
+	| "isNot"
+	| "contains"
+	| "notContains"
+	| "startsWith"
+	| "isEmpty"
+	| "gt"
+	| "lt"
+	| "regex";
+
+export type ColorRuleTarget = "row" | "cell";
+
+export interface ColorRule {
+	id: string;
+	/** -1 = any column */
+	col: number;
+	operator: ColorRuleOperator;
+	value: string;
+	color: HighlightColor;
+	target: ColorRuleTarget;
+}
+
 export interface FileViewState {
+	/** Legacy single sort (still honored for saved data); use `sorts` for multi-level. */
 	sort?: SortState | null;
+	sorts?: SortLevel[];
 	filter?: FilterState;
 	/** original row index -> color */
 	rowColors?: Record<number, HighlightColor>;
@@ -61,7 +94,21 @@ export interface FileViewState {
 	hiddenRows?: number[];
 	/** hide all editing controls for a clean read-only view */
 	cleanView?: boolean;
+	/** conditional color rules (e.g. "where status is new -> green row") */
+	rules?: ColorRule[];
 }
+
+export const COLOR_RULE_OPERATORS: ColorRuleOperator[] = [
+	"is",
+	"isNot",
+	"contains",
+	"notContains",
+	"startsWith",
+	"isEmpty",
+	"gt",
+	"lt",
+	"regex",
+];
 
 /** Case-insensitive natural comparison: numeric values compare as numbers. */
 export function compareCells(a: string, b: string): number {
@@ -77,6 +124,63 @@ export function compareCells(a: string, b: string): number {
 	return left.localeCompare(right, undefined, { numeric: true, sensitivity: "base" });
 }
 
+/** Parse a numeric cell (strips thousands separators, %, currency symbols). */
+function parseNumericCell(cell: string): number | null {
+	const cleaned = (cell ?? "").trim().replace(/[,\s$€£%]/g, "");
+	if (cleaned === "") return null;
+	const n = Number(cleaned);
+	return Number.isNaN(n) ? null : n;
+}
+
+/** Parse common date formats including DD/MM/YY used in job trackers. */
+function parseDateCell(cell: string): number | null {
+	const s = (cell ?? "").trim();
+	if (!s) return null;
+	const dmy = s.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})$/);
+	if (dmy) {
+		let year = Number(dmy[3]);
+		if (year < 100) year += 2000;
+		const ts = new Date(year, Number(dmy[2]) - 1, Number(dmy[1])).getTime();
+		if (!Number.isNaN(ts)) return ts;
+	}
+	const ts = Date.parse(s);
+	return Number.isNaN(ts) ? null : ts;
+}
+
+/** Compare two cells according to the requested sort mode; empty/invalid values sort last. */
+export function compareByMode(a: string, b: string, mode: SortMode = "natural"): number {
+	switch (mode) {
+		case "numeric": {
+			const na = parseNumericCell(a);
+			const nb = parseNumericCell(b);
+			if (na === null && nb === null) return compareCells(a, b);
+			if (na === null) return 1;
+			if (nb === null) return -1;
+			return na - nb;
+		}
+		case "text":
+			return (a ?? "").localeCompare(b ?? "", undefined, { sensitivity: "base" });
+		case "date": {
+			const da = parseDateCell(a);
+			const db = parseDateCell(b);
+			if (da === null && db === null) return compareCells(a, b);
+			if (da === null) return 1;
+			if (db === null) return -1;
+			return da - db;
+		}
+		case "natural":
+		default:
+			return compareCells(a, b);
+	}
+}
+
+/** Normalize legacy single `sort` and new `sorts` into a list of sort levels. */
+export function toSortLevels(sort?: SortState | SortLevel[] | null): SortLevel[] {
+	if (!sort) return [];
+	if (Array.isArray(sort)) return sort.filter((s) => s && s.col >= 0);
+	return sort.col >= 0 ? [sort] : [];
+}
+
 /**
  * Returns the original row indices to display, in display order.
  * Rows before `startRow` (the first-row-as-header row) are never sorted or filtered.
@@ -84,7 +188,7 @@ export function compareCells(a: string, b: string): number {
 export function getDisplayRows(
 	tableData: string[][],
 	startRow: number,
-	sort?: SortState | null,
+	sort?: SortState | SortLevel[] | null,
 	filter?: FilterState | null,
 	hiddenRows?: number[] | Set<number>
 ): number[] {
@@ -109,17 +213,106 @@ export function getDisplayRows(
 		indices.push(i);
 	}
 
-	if (sort && sort.col >= 0) {
-		const col = sort.col;
-		const factor = sort.direction === "desc" ? -1 : 1;
-		// Array.prototype.sort is stable, so ties keep their original order.
+	const levels = toSortLevels(sort);
+	if (levels.length > 0) {
+		// Array.prototype.sort is stable; ties across all levels keep original order.
 		indices.sort((a, b) => {
-			const cmp = compareCells(tableData[a]?.[col] ?? "", tableData[b]?.[col] ?? "");
-			return cmp !== 0 ? cmp * factor : a - b;
+			for (const level of levels) {
+				const cmp = compareByMode(
+					tableData[a]?.[level.col] ?? "",
+					tableData[b]?.[level.col] ?? "",
+					level.mode ?? "natural"
+				);
+				if (cmp !== 0) return cmp * (level.direction === "desc" ? -1 : 1);
+			}
+			return a - b;
 		});
 	}
 
 	return indices;
+}
+
+/** Evaluate a single condition against a cell value. */
+export function matchesRule(cell: string, operator: ColorRuleOperator, value: string): boolean {
+	const left = (cell ?? "").trim();
+	const right = (value ?? "").trim();
+	const lowerLeft = left.toLowerCase();
+	const lowerRight = right.toLowerCase();
+	switch (operator) {
+		case "is":
+			return lowerLeft === lowerRight;
+		case "isNot":
+			return lowerLeft !== lowerRight;
+		case "contains":
+			return lowerLeft.includes(lowerRight);
+		case "notContains":
+			return !lowerLeft.includes(lowerRight);
+		case "startsWith":
+			return lowerLeft.startsWith(lowerRight);
+		case "isEmpty":
+			return left === "";
+		case "gt":
+		case "lt": {
+			if (left === "" || right === "") return false;
+			const a = Number(left);
+			const b = Number(right);
+			if (Number.isNaN(a) || Number.isNaN(b)) return false;
+			return operator === "gt" ? a > b : a < b;
+		}
+		case "regex": {
+			if (!right) return false;
+			try {
+				return new RegExp(value, "i").test(cell ?? "");
+			} catch {
+				return false;
+			}
+		}
+	}
+}
+
+/**
+ * Apply conditional color rules top-to-bottom; later rules override earlier ones.
+ * Rules never modify tableData, and manual row/column colors are applied on top.
+ */
+export function evaluateRules(
+	tableData: string[][],
+	startRow: number,
+	rules: ColorRule[]
+): {
+	rowColors: Record<number, HighlightColor>;
+	cellColors: Record<number, Record<number, HighlightColor>>;
+} {
+	const rowColors: Record<number, HighlightColor> = {};
+	const cellColors: Record<number, Record<number, HighlightColor>> = {};
+	const start = Math.max(0, startRow);
+
+	for (const rule of rules) {
+		for (let i = start; i < tableData.length; i++) {
+			const row = tableData[i] || [];
+			if (rule.col === -1) {
+				const matchedCols: number[] = [];
+				for (let j = 0; j < row.length; j++) {
+					if (matchesRule(row[j], rule.operator, rule.value)) matchedCols.push(j);
+				}
+				if (matchedCols.length === 0) continue;
+				if (rule.target === "row") {
+					rowColors[i] = rule.color;
+				} else {
+					for (const j of matchedCols) {
+						(cellColors[i] ??= {})[j] = rule.color;
+					}
+				}
+			} else {
+				if (!matchesRule(row[rule.col] ?? "", rule.operator, rule.value)) continue;
+				if (rule.target === "row") {
+					rowColors[i] = rule.color;
+				} else {
+					(cellColors[i] ??= {})[rule.col] = rule.color;
+				}
+			}
+		}
+	}
+	return { rowColors, cellColors };
 }
 
 /** Compact storage representation for data.json (JSON object keys are strings). */
@@ -128,14 +321,24 @@ export function normalizeViewState(raw: unknown): FileViewState {
 	const state = raw as Record<string, unknown>;
 	const result: FileViewState = {};
 
-	if (
-		state.sort &&
-		typeof state.sort === "object" &&
-		typeof (state.sort as Record<string, unknown>).col === "number" &&
-		((state.sort as Record<string, unknown>).direction === "asc" ||
-			(state.sort as Record<string, unknown>).direction === "desc")
-	) {
-		result.sort = state.sort as SortState;
+	const normalizeSort = (raw: unknown): SortLevel | null => {
+		if (!raw || typeof raw !== "object") return null;
+		const s = raw as Record<string, unknown>;
+		if (
+			typeof s.col !== "number" ||
+			(s.direction !== "asc" && s.direction !== "desc")
+		) return null;
+		return {
+			col: s.col,
+			direction: s.direction,
+			mode: SORT_MODES.includes(s.mode as SortMode) ? (s.mode as SortMode) : "natural",
+		};
+	};
+	const single = normalizeSort(state.sort);
+	if (single) result.sort = single;
+	if (Array.isArray(state.sorts)) {
+		const levels = state.sorts.map(normalizeSort).filter((s): s is SortLevel => !!s);
+		if (levels.length) result.sorts = levels;
 	}
 	if (state.filter && typeof state.filter === "object") {
 		const f = state.filter as Record<string, unknown>;
@@ -168,6 +371,25 @@ export function normalizeViewState(raw: unknown): FileViewState {
 	}
 	if (typeof state.cleanView === "boolean") {
 		result.cleanView = state.cleanView;
+	}
+	if (Array.isArray(state.rules)) {
+		result.rules = state.rules
+			.filter((r): r is Record<string, unknown> => !!r && typeof r === "object")
+			.filter(
+				(r) =>
+					typeof r.col === "number" &&
+					COLOR_RULE_OPERATORS.includes(r.operator as ColorRuleOperator) &&
+					HIGHLIGHT_COLORS.includes(r.color as HighlightColor) &&
+					(r.target === "row" || r.target === "cell")
+			)
+			.map((r, idx) => ({
+				id: typeof r.id === "string" ? r.id : `rule-${idx}`,
+				col: r.col as number,
+				operator: r.operator as ColorRuleOperator,
+				value: typeof r.value === "string" ? r.value : "",
+				color: r.color as HighlightColor,
+				target: r.target as ColorRuleTarget,
+			}));
 	}
 	return result;
 }

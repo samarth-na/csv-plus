@@ -1,6 +1,9 @@
 import {
+	compareByMode,
 	compareCells,
+	evaluateRules,
 	getDisplayRows,
+	matchesRule,
 	normalizeViewState,
 } from '../src/utils/table-view-state';
 
@@ -64,12 +67,92 @@ describe('table-view-state', () => {
 			hiddenRows: [2, 'bad'],
 			cleanView: true,
 		});
-		expect(normalized.sort).toEqual({ col: 2, direction: 'desc' });
+		expect(normalized.sort).toEqual({ col: 2, direction: 'desc', mode: 'natural' });
 		expect(normalized.filter).toEqual({ query: 'foo', col: null });
 		expect(normalized.rowColors).toEqual({ 1: 'green', 3: 'cyan' });
 		expect(normalized.pinnedRows).toEqual([1, 3]);
 		expect(normalized.hiddenRows).toEqual([2]);
 		expect(normalized.cleanView).toBe(true);
 		expect(normalizeViewState(null)).toEqual({});
+	});
+});
+
+describe('conditional color rules', () => {
+	test('matchesRule supports is, contains, numeric and regex operators', () => {
+		expect(matchesRule('new', 'is', 'NEW')).toBe(true);
+		expect(matchesRule('new grad', 'is', 'new')).toBe(false);
+		expect(matchesRule('new grad', 'contains', 'NEW')).toBe(true);
+		expect(matchesRule('new grad', 'notContains', 'old')).toBe(true);
+		expect(matchesRule('', 'isEmpty', '')).toBe(true);
+		expect(matchesRule('12', 'gt', '2')).toBe(true);
+		expect(matchesRule('2', 'lt', '12')).toBe(true);
+		expect(matchesRule('remote-2026', 'regex', 'remote-\\d+')).toBe(true);
+		expect(matchesRule('abc', 'regex', '[')).toBe(false);
+	});
+
+	test('evaluateRules colors rows and cells without modifying tableData', () => {
+		const data = [
+			['status', 'company'],
+			['new', 'Acme'],
+			['applied', 'New Co'],
+		];
+		const { rowColors, cellColors } = evaluateRules(data, 1, [
+			{ id: '1', col: 0, operator: 'is', value: 'new', color: 'green', target: 'row' },
+			{ id: '2', col: -1, operator: 'contains', value: 'new', color: 'blue', target: 'cell' },
+		]);
+		expect(rowColors).toEqual({ 1: 'green' });
+		expect(cellColors).toEqual({ 1: { 0: 'blue' }, 2: { 1: 'blue' } });
+		expect(data[1][0]).toBe('new');
+	});
+
+	test('later rules override earlier ones for the same row', () => {
+		const data = [['status'], ['new']];
+		const { rowColors } = evaluateRules(data, 1, [
+			{ id: '1', col: 0, operator: 'is', value: 'new', color: 'green', target: 'row' },
+			{ id: '2', col: 0, operator: 'contains', value: 'ne', color: 'red', target: 'row' },
+		]);
+		expect(rowColors).toEqual({ 1: 'red' });
+	});
+});
+
+describe('customizable sorting', () => {
+	test('supports numeric, text and date modes', () => {
+		expect(compareByMode('10', '2', 'numeric')).toBeGreaterThan(0);
+		expect(compareByMode('10', '2', 'text')).toBeLessThan(0);
+		expect(compareByMode('2', '', 'numeric')).toBeLessThan(0);
+		expect(compareByMode('05/12/26', '18/12/26', 'date')).toBeLessThan(0);
+	});
+
+	test('sorts by multiple levels in priority order', () => {
+		const data = [
+			['status', 'company'],
+			['applied', 'Canonical'],
+			['new', 'Acme'],
+			['applied', 'Amazon'],
+			['new', 'Beta'],
+		];
+		expect(
+			getDisplayRows(data, 1, [
+				{ col: 0, direction: 'asc', mode: 'natural' },
+				{ col: 1, direction: 'asc', mode: 'natural' },
+			])
+		).toEqual([3, 1, 2, 4]);
+	});
+
+	test('normalizeViewState keeps sort modes, multi-level sorts and rules', () => {
+		const normalized = normalizeViewState({
+			sorts: [
+				{ col: 0, direction: 'desc', mode: 'date' },
+				{ col: 2, direction: 'asc', mode: 'numeric' },
+			],
+			rules: [
+				{ id: 'r1', col: 0, operator: 'is', value: 'new', color: 'green', target: 'row' },
+				{ id: 'bad', col: 0, operator: 'nope', value: 'x', color: 'green', target: 'row' },
+			],
+		});
+		expect(normalized.sorts).toHaveLength(2);
+		expect(normalized.sorts?.[0].mode).toBe('date');
+		expect(normalized.rules).toHaveLength(1);
+		expect(normalized.rules?.[0].value).toBe('new');
 	});
 });

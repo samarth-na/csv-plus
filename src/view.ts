@@ -22,12 +22,21 @@ import { setupHeaderContextMenu } from "./view/header-context-menu";
 import { isSearchShortcut } from "./utils/keyboard-utils";
 import { computeVirtualWindow, offsetVirtualWindow } from "./utils/virtual-window";
 import {
+	COLOR_RULE_OPERATORS,
+	ColorRule,
+	ColorRuleOperator,
+	ColorRuleTarget,
 	FileViewState,
 	HighlightColor,
 	HIGHLIGHT_COLORS,
+	SORT_MODES,
+	SortLevel,
+	SortMode,
 	SortState,
+	evaluateRules,
 	getDisplayRows,
 	normalizeViewState,
+	toSortLevels,
 } from "./utils/table-view-state";
 
 export const VIEW_TYPE_CSV = "csv-lite-view";
@@ -275,15 +284,22 @@ export class CSVView extends TextFileView {
 		}
 
 		// Fork: 排序/筛选/隐藏行只改变显示行顺序与集合，不改写 tableData
+		const sortLevels = this.getSortLevels();
 		const displayRows = this.hasViewModifiers()
 			? getDisplayRows(
 					this.tableData,
 					this.getHeaderRowOffset(),
-					this.viewState.sort ?? null,
+					sortLevels,
 					this.viewState.filter ?? null,
 					this.viewState.hiddenRows
 			  )
 			: undefined;
+
+		// Fork: 条件规则先着色，手动高亮优先级更高
+		const ruleColors = this.viewState.rules?.length
+			? evaluateRules(this.tableData, this.getHeaderRowOffset(), this.viewState.rules)
+			: { rowColors: {}, cellColors: {} };
+		const effectiveRowColors = { ...ruleColors.rowColors, ...(this.viewState.rowColors ?? {}) };
 
 		// 恢复原有表格渲染方式
 		renderTable({
@@ -295,10 +311,11 @@ export class CSVView extends TextFileView {
 			onEditHeader: (col) => this.beginCellEdit(0, col),
 			virtualWindow: this.isVirtualizable() ? this.buildVirtualWindow() : undefined,
 			displayRows,
-			sortState: this.viewState.sort ?? null,
-			onCycleSort: (col) => this.cycleColumnSort(col),
-			rowColors: this.viewState.rowColors,
+			sortState: sortLevels,
+			onCycleSort: (col, additive) => this.cycleColumnSort(col, additive),
+			rowColors: effectiveRowColors,
 			colColors: this.viewState.colColors,
+			cellColors: ruleColors.cellColors,
 			hiddenRows: this.viewState.hiddenRows,
 			onHideRow: (row) => this.hideRow(row),
 			firstRowAsHeader: this.firstRowAsHeader,
@@ -516,24 +533,8 @@ export class CSVView extends TextFileView {
 		}
 	}
 
-	private cycleColumnSort(col: number) {
-		const current = this.viewState.sort;
-		let next: SortState | null;
-		if (!current || current.col !== col) {
-			next = { col, direction: "asc" };
-		} else if (current.direction === "asc") {
-			next = { col, direction: "desc" };
-		} else {
-			next = null;
-		}
-		this.setColumnSort(next);
-	}
-
 	private setColumnSort(next: SortState | null) {
-		this.changeViewState((state) => {
-			state.sort = next;
-		});
-		this.refresh();
+		this.setSortLevels(next ? [{ ...next, mode: next.mode ?? "natural" }] : []);
 	}
 
 	private setRowColor(rowIndex: number, color: HighlightColor | null) {
@@ -597,6 +598,11 @@ export class CSVView extends TextFileView {
 	}
 
 	private closeColorPopover() {
+		this.closeActivePopover();
+	}
+
+	/** Manage any of the toolbar popovers (colors / rules / sort) as a single active popup. */
+	private closeActivePopover() {
 		this.colorPopoverEl?.remove();
 		this.colorPopoverEl = null;
 		if (this.colorPopoverOutsideHandler) {
@@ -609,46 +615,50 @@ export class CSVView extends TextFileView {
 		}
 	}
 
-	private toggleColorPopover(anchor?: HTMLElement) {
+	private openActivePopover(kind: "color" | "rules" | "sort", anchor: HTMLElement, width: number): HTMLElement | null {
 		if (this.colorPopoverEl) {
-			this.closeColorPopover();
-			return;
+			this.closeActivePopover();
+			return null;
 		}
-		const popover = document.body.createDiv({ cls: "csv-color-popover" });
+		const popover = document.body.createDiv({ cls: `csv-${kind}-popover` });
+		popover.setAttribute("data-popover-kind", kind);
 		this.colorPopoverEl = popover;
-		const rect = (anchor || this.contentEl).getBoundingClientRect();
+		const rect = anchor.getBoundingClientRect();
 		popover.setCssStyles({
 			position: "fixed",
-			left: `${Math.max(8, Math.min(rect.left, window.innerWidth - 270))}px`,
-			top: `${Math.min(rect.bottom + 4, window.innerHeight - 300)}px`,
+			left: `${Math.max(8, Math.min(rect.left, window.innerWidth - width - 8))}px`,
+			top: `${Math.min(rect.bottom + 4, window.innerHeight - 320)}px`,
 		});
-		this.renderColorPopover();
-
-		this.colorPopoverOutsideHandler = (e: MouseEvent) => {
+		const outside = (e: MouseEvent) => {
 			const target = e.target as Node;
-			if (
-				this.colorPopoverEl &&
-				!this.colorPopoverEl.contains(target) &&
-				!anchor?.contains(target)
-			) {
-				this.closeColorPopover();
+			if (this.colorPopoverEl && !this.colorPopoverEl.contains(target) && !anchor.contains(target)) {
+				this.closeActivePopover();
 			}
 		};
-		this.colorPopoverKeyHandler = (e: KeyboardEvent) => {
-			if (e.key === "Escape") this.closeColorPopover();
+		const key = (e: KeyboardEvent) => {
+			if (e.key === "Escape") this.closeActivePopover();
 		};
+		this.colorPopoverOutsideHandler = outside;
+		this.colorPopoverKeyHandler = key;
 		window.setTimeout(() => {
-			if (this.colorPopoverOutsideHandler) {
-				document.addEventListener("mousedown", this.colorPopoverOutsideHandler);
-			}
-			if (this.colorPopoverKeyHandler) {
-				document.addEventListener("keydown", this.colorPopoverKeyHandler);
-			}
+			if (this.colorPopoverOutsideHandler === outside) document.addEventListener("mousedown", outside);
+			if (this.colorPopoverKeyHandler === key) document.addEventListener("keydown", key);
 		}, 0);
+		return popover;
+	}
+
+	private toggleColorPopover(anchor?: HTMLElement) {
+		if (this.colorPopoverEl) {
+			this.closeActivePopover();
+			return;
+		}
+		const popover = this.openActivePopover("color", anchor || this.contentEl, 260);
+		if (popover) this.renderColorPopover();
 	}
 
 	private renderColorPopover() {
 		const popover = this.colorPopoverEl;
+		if (!popover) return;
 		if (!popover) return;
 		popover.empty();
 		const { row, col, current } = this.getColorTarget();
@@ -689,6 +699,270 @@ export class CSVView extends TextFileView {
 			text: i18n.t("buttons.clearAllColors"),
 		});
 		clearBtn.onclick = () => this.clearAllSelectionColors();
+	}
+
+	// ================= Fork: 条件颜色规则 =================
+
+	private getColumnSelect(parent: HTMLElement, selected: number, includeAny: boolean): HTMLSelectElement {
+		const select = parent.createEl("select", { cls: "csv-rule-select dropdown" });
+		if (includeAny) {
+			select.createEl("option", { value: "-1", text: i18n.t("buttons.anyColumn") });
+		}
+		const columns = this.tableData[0]?.length ?? 0;
+		for (let col = 0; col < columns; col++) {
+			const header = this.firstRowAsHeader ? (this.tableData[0]?.[col] || "") : "";
+			const label = header
+				? `${this.getColumnLabel(col)}: ${header}`
+				: this.getColumnLabel(col);
+			select.createEl("option", { value: String(col), text: label });
+		}
+		select.value = String(selected);
+		return select;
+	}
+
+	private toggleRulesPopover(anchor: HTMLElement) {
+		if (this.colorPopoverEl) {
+			this.closeActivePopover();
+			return;
+		}
+		const popover = this.openActivePopover("rules", anchor, 350);
+		if (popover) this.renderRulesPopover();
+	}
+
+	private renderRulesPopover() {
+		const popover = this.colorPopoverEl;
+		if (!popover) return;
+		popover.empty();
+		popover.createDiv({ cls: "csv-popover-title", text: i18n.t("buttons.rules") });
+		popover.createDiv({ cls: "csv-popover-hint", text: i18n.t("buttons.rulesHint") });
+
+		const list = popover.createDiv({ cls: "csv-rule-list" });
+		const rules = this.viewState.rules ?? [];
+		if (rules.length === 0) {
+			list.createDiv({ cls: "csv-popover-hint", text: i18n.t("buttons.noRules") });
+		}
+		rules.forEach((rule) => {
+			const row = list.createDiv({ cls: "csv-rule-item" });
+			row.createSpan({ cls: `csv-rule-dot csv-color-swatch-${rule.color}` });
+			const colName = rule.col === -1
+				? i18n.t("buttons.anyColumn")
+				: this.getColumnLabel(rule.col) + (this.firstRowAsHeader && this.tableData[0]?.[rule.col]
+					? ` (${this.tableData[0][rule.col]})`
+					: "");
+			const opLabel = i18n.t(`operators.${rule.operator}`);
+			const valueText = rule.operator === "isEmpty" ? "" : ` "${rule.value}"`;
+			const targetText = i18n.t(rule.target === "row" ? "buttons.targetRow" : "buttons.targetCell");
+			row.createSpan({
+				cls: "csv-rule-text",
+				text: `${colName} ${opLabel}${valueText} → ${targetText} ${i18n.t(`colors.${rule.color}`).replace("Highlight ", "")}`,
+			});
+			const remove = row.createEl("button", {
+				cls: "csv-rule-remove",
+				attr: { title: "Remove rule", text: "×" },
+			});
+			remove.onclick = () => this.removeRule(rule.id);
+		});
+
+		// Add-rule form
+		const form = popover.createDiv({ cls: "csv-rule-form" });
+		let selectedColor: HighlightColor = "green";
+		const row1 = form.createDiv({ cls: "csv-rule-form-row" });
+		const colSelect = this.getColumnSelect(row1, 0, true);
+		const opSelect = row1.createEl("select", { cls: "csv-rule-select dropdown" });
+		for (const op of COLOR_RULE_OPERATORS) {
+			opSelect.createEl("option", { value: op, text: i18n.t(`operators.${op}`) });
+		}
+		const valueInput = row1.createEl("input", {
+			cls: "csv-rule-value",
+			attr: { type: "text", placeholder: "value (e.g. new)" },
+		});
+		const updateValueVisibility = () => {
+			valueInput.style.display = opSelect.value === "isEmpty" ? "none" : "";
+		};
+		opSelect.onchange = updateValueVisibility;
+		updateValueVisibility();
+
+		const row2 = form.createDiv({ cls: "csv-rule-form-row" });
+		const targetSelect = row2.createEl("select", { cls: "csv-rule-select dropdown" });
+		targetSelect.createEl("option", { value: "row", text: i18n.t("buttons.targetRow") });
+		targetSelect.createEl("option", { value: "cell", text: i18n.t("buttons.targetCell") });
+		const swatches = row2.createDiv({ cls: "csv-rule-colors" });
+		const swatchButtons: HTMLElement[] = [];
+		for (const color of HIGHLIGHT_COLORS) {
+			const btn = swatches.createEl("button", {
+				cls: `csv-color-swatch csv-color-swatch-${color}${color === selectedColor ? " is-applied" : ""}`,
+				attr: { title: i18n.t(`colors.${color}`) },
+			});
+			btn.onclick = () => {
+				selectedColor = color;
+				swatchButtons.forEach((b) => b.classList.remove("is-applied"));
+				btn.classList.add("is-applied");
+			};
+			swatchButtons.push(btn);
+		}
+
+		const addBtn = form.createEl("button", {
+			cls: "csv-rule-add",
+			text: i18n.t("buttons.addRule"),
+		});
+		addBtn.onclick = () => {
+			this.addRule({
+				id: `rule-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+				col: Number(colSelect.value),
+				operator: opSelect.value as ColorRuleOperator,
+				value: valueInput.value,
+				color: selectedColor,
+				target: targetSelect.value as ColorRuleTarget,
+			});
+		};
+	}
+
+	private addRule(rule: ColorRule) {
+		this.changeViewState((state) => {
+			state.rules = [...(state.rules ?? []), rule];
+		});
+		this.refresh();
+		this.renderRulesPopover();
+	}
+
+	private removeRule(id: string) {
+		this.changeViewState((state) => {
+			state.rules = (state.rules ?? []).filter((r) => r.id !== id);
+		});
+		this.refresh();
+		this.renderRulesPopover();
+	}
+
+	// ================= Fork: 可自定义多列排序 =================
+
+	private getSortLevels(): SortLevel[] {
+		return toSortLevels(this.viewState.sorts?.length ? this.viewState.sorts : this.viewState.sort);
+	}
+
+	private setSortLevels(levels: SortLevel[]) {
+		this.changeViewState((state) => {
+			state.sorts = levels;
+			state.sort = levels[0] ?? null;
+		});
+		this.refresh();
+		if (this.colorPopoverEl) this.renderSortPopover();
+	}
+
+	private cycleColumnSort(col: number, additive = false) {
+		const levels = [...this.getSortLevels()];
+		if (additive) {
+			const existing = levels.findIndex((l) => l.col === col);
+			if (existing >= 0) {
+				if (levels[existing].direction === "asc") {
+					levels[existing] = { ...levels[existing], direction: "desc" };
+				} else {
+					levels.splice(existing, 1);
+				}
+			} else {
+				levels.push({ col, direction: "asc", mode: levels[0]?.mode ?? "natural" });
+			}
+			this.setSortLevels(levels);
+			return;
+		}
+		const current = levels[0];
+		let next: SortLevel[];
+		if (!current || current.col !== col || levels.length > 1) {
+			next = [{ col, direction: "asc", mode: current?.mode ?? "natural" }];
+		} else if (current.direction === "asc") {
+			next = [{ ...current, direction: "desc" }];
+		} else {
+			next = [];
+		}
+		this.setSortLevels(next);
+	}
+
+	private toggleSortPopover(anchor: HTMLElement) {
+		if (this.colorPopoverEl) {
+			this.closeActivePopover();
+			return;
+		}
+		const popover = this.openActivePopover("sort", anchor, 340);
+		if (popover) this.renderSortPopover();
+	}
+
+	private renderSortPopover() {
+		const popover = this.colorPopoverEl;
+		if (!popover) return;
+		popover.empty();
+		popover.createDiv({ cls: "csv-popover-title", text: i18n.t("buttons.sortCustom") });
+
+		const levels = this.getSortLevels();
+		const list = popover.createDiv({ cls: "csv-sort-list" });
+		levels.forEach((level, idx) => {
+			const row = list.createDiv({ cls: "csv-sort-level" });
+			row.createSpan({ cls: "csv-sort-level-index", text: String(idx + 1) });
+			const colSelect = this.getColumnSelect(row, level.col, false);
+			colSelect.onchange = () => {
+				const next = this.getSortLevels();
+				next[idx] = { ...next[idx], col: Number(colSelect.value) };
+				this.setSortLevels(next);
+			};
+			const dirSelect = row.createEl("select", { cls: "csv-rule-select dropdown" });
+			dirSelect.createEl("option", { value: "asc", text: "Ascending ↑" });
+			dirSelect.createEl("option", { value: "desc", text: "Descending ↓" });
+			dirSelect.value = level.direction;
+			dirSelect.onchange = () => {
+				const next = this.getSortLevels();
+				next[idx] = { ...next[idx], direction: dirSelect.value as "asc" | "desc" };
+				this.setSortLevels(next);
+			};
+			const modeSelect = row.createEl("select", { cls: "csv-rule-select dropdown" });
+			for (const mode of SORT_MODES) {
+				modeSelect.createEl("option", {
+					value: mode,
+					text: i18n.t(`buttons.sortMode${mode[0].toUpperCase()}${mode.slice(1)}`),
+				});
+			}
+			modeSelect.value = level.mode ?? "natural";
+			modeSelect.onchange = () => {
+				const next = this.getSortLevels();
+				next[idx] = { ...next[idx], mode: modeSelect.value as SortMode };
+				this.setSortLevels(next);
+			};
+			const remove = row.createEl("button", {
+				cls: "csv-rule-remove",
+				attr: { title: "Remove sort level", text: "×" },
+			});
+			remove.onclick = () => {
+				const next = this.getSortLevels();
+				next.splice(idx, 1);
+				this.setSortLevels(next);
+			};
+		});
+
+		const addBtn = popover.createEl("button", {
+			cls: "csv-rule-add",
+			text: i18n.t("buttons.sortAddLevel"),
+		});
+		addBtn.onclick = () => {
+			const next = this.getSortLevels();
+			const used = new Set(next.map((l) => l.col));
+			const col = Array.from({ length: this.tableData[0]?.length ?? 0 }, (_, i) => i).find(
+				(i) => i !== 0 || !this.firstRowAsHeader
+			) ?? 0;
+			const free = Array.from({ length: this.tableData[0]?.length ?? 0 }, (_, i) => i).find(
+				(i) => !used.has(i) && (!this.firstRowAsHeader || i > 0)
+			);
+			next.push({
+				col: free !== undefined ? free : (used.has(col) ? col : col),
+				direction: "asc",
+				mode: next[0]?.mode ?? "natural",
+			});
+			this.setSortLevels(next);
+		};
+
+		if (levels.length > 0) {
+			const clearBtn = popover.createEl("button", {
+				cls: "csv-color-popover-clear",
+				text: i18n.t("buttons.sortClear"),
+			});
+			clearBtn.onclick = () => this.setSortLevels([]);
+		}
 	}
 
 	// ================= Fork: 隐藏行 / 纯净视图 =================
@@ -1013,7 +1287,7 @@ export class CSVView extends TextFileView {
 	/** 是否处于排序/筛选/隐藏行状态（此时按 displayRows 渲染，关闭行虚拟化） */
 	private hasViewModifiers(): boolean {
 		return (
-			!!this.viewState.sort ||
+			this.getSortLevels().length > 0 ||
 			!!this.viewState.filter?.query?.trim() ||
 			!!this.viewState.hiddenRows?.length
 		);
@@ -1491,6 +1765,20 @@ export class CSVView extends TextFileView {
 				.onClick(() => this.toggleFirstRowAsHeader());
 			this.headerToggleButton.buttonEl.classList.add("csv-header-toggle");
 			this.updateHeaderToggleButton();
+
+			// Fork: 自定义排序面板（多列、升/降序、自然/数值/文本/日期）
+			const sortButton = new ButtonComponent(buttonsGroup)
+				.setButtonText(i18n.t("buttons.sortCustom"))
+				.setIcon("arrow-up-down")
+				.onClick(() => this.toggleSortPopover(sortButton.buttonEl));
+			sortButton.buttonEl.classList.add("csv-sort-custom-btn");
+
+			// Fork: 条件颜色规则面板（如 status is new -> green）
+			const rulesButton = new ButtonComponent(buttonsGroup)
+				.setButtonText(i18n.t("buttons.rules"))
+				.setIcon("sliders-horizontal")
+				.onClick(() => this.toggleRulesPopover(rulesButton.buttonEl));
+			rulesButton.buttonEl.classList.add("csv-rules-btn");
 
 			// Fork: 工具栏颜色面板按钮（12 色，可单独移除已应用的颜色）
 			const colorButton = new ButtonComponent(buttonsGroup)

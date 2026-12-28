@@ -28,7 +28,32 @@ export const zhCN = {
     noSelection: '请先点击行号或列头',
     appliedColors: '已应用的颜色',
     clearAllColors: '清除所有颜色',
-    removeColor: '移除{color}'
+    removeColor: '移除{color}',
+    rules: '规则',
+    rulesHint: '条件着色（从上到下，下方规则覆盖上方）',
+    anyColumn: '任意列',
+    addRule: '添加规则',
+    noRules: '暂无条件着色规则',
+    targetRow: '整行',
+    targetCell: '匹配单元格',
+    sortCustom: '排序',
+    sortAddLevel: '添加排序层级',
+    sortClear: '清除排序',
+    sortModeNatural: '自然',
+    sortModeNumeric: '数值',
+    sortModeText: '文本',
+    sortModeDate: '日期'
+  },
+  operators: {
+    is: '等于',
+    isNot: '不等于',
+    contains: '包含',
+    notContains: '不包含',
+    startsWith: '开头为',
+    isEmpty: '为空',
+    gt: '>',
+    lt: '<',
+    regex: '匹配正则'
   },
   colors: {
     blue: '高亮蓝色',

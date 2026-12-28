@@ -2,7 +2,7 @@ import { TableUtils } from "../utils/table-utils";
 import { i18n } from "../i18n";
 import { setIcon } from "obsidian";
 import { containsUrl, createUrlDisplay } from "../utils/url-utils";
-import { HighlightColor, SortState } from "../utils/table-view-state";
+import { HighlightColor, SortLevel, SortState, toSortLevels } from "../utils/table-view-state";
 
 export interface TableRenderOptions {
   tableData: string[][];
@@ -47,14 +47,16 @@ export interface TableRenderOptions {
   toggleColumnSticky?: (colIndex: number) => void;
   /** Original row indices in display order (after filtering/sorting). */
   displayRows?: number[];
-  /** Current sort state, used to render the sort indicator on column headers. */
-  sortState?: SortState | null;
-  /** Clicking the sort button on a column header cycles asc -> desc -> none. */
-  onCycleSort?: (colIndex: number) => void;
+  /** Current sort state (single or multi-level), used for header indicators. */
+  sortState?: SortLevel[] | SortState | null;
+  /** Clicking the sort button cycles asc -> desc -> none; Shift+click adds a sort level. */
+  onCycleSort?: (colIndex: number, additive?: boolean) => void;
   /** Original row index -> highlight color. */
   rowColors?: Record<number, HighlightColor>;
   /** Original column index -> highlight color. */
   colColors?: Record<number, HighlightColor>;
+  /** Conditional rule colors for individual cells: row -> col -> color. */
+  cellColors?: Record<number, Record<number, HighlightColor>>;
   /** Original row indices hidden from display (never removed from the file). */
   hiddenRows?: number[];
   /** Clicking the eye-off button on a row number hides that row from the view. */
@@ -106,6 +108,7 @@ export function renderTable(options: TableRenderOptions) {
     onCycleSort,
     rowColors,
     colColors,
+    cellColors,
     onHideRow,
   } = options;
 
@@ -190,31 +193,34 @@ export function renderTable(options: TableRenderOptions) {
       }
 
       // 排序列指示器与排序按钮
-      if (sortState?.col === index) {
-        th.classList.add(sortState.direction === "asc" ? "csv-sorted-asc" : "csv-sorted-desc");
+      const levels = toSortLevels(sortState);
+      const sortLevelIndex = levels.findIndex((l) => l.col === index);
+      const level = sortLevelIndex >= 0 ? levels[sortLevelIndex] : null;
+      if (level) {
+        th.classList.add(level.direction === "asc" ? "csv-sorted-asc" : "csv-sorted-desc");
         const indicator = th.createSpan({ cls: "csv-sort-indicator" });
-        indicator.textContent = sortState.direction === "asc" ? "▲" : "▼";
+        indicator.textContent =
+          (level.direction === "asc" ? "▲" : "▼") +
+          (levels.length > 1 ? String(sortLevelIndex + 1) : "");
       }
       if (colColors?.[index]) {
         th.classList.add(`csv-col-highlight-${colColors[index]}`);
       }
       if (onCycleSort) {
-        const isSorted = sortState?.col === index;
+        const isSorted = !!level;
         const sortBtn = th.createEl("button", {
           cls: `csv-sort-btn ${isSorted ? "sorted" : ""}`,
           attr: {
-            title: isSorted
-              ? i18n.t("buttons.sortCycle")
-              : i18n.t("buttons.sortColumn"),
+            title: i18n.t("buttons.sortColumn"),
             "aria-label": i18n.t("buttons.sortColumn"),
           },
         });
         setIcon(sortBtn, isSorted
-          ? (sortState?.direction === "asc" ? "arrow-up" : "arrow-down")
+          ? (level?.direction === "asc" ? "arrow-up" : "arrow-down")
           : "arrow-up-down");
         sortBtn.onclick = (e) => {
           e.stopPropagation();
-          onCycleSort(index);
+          onCycleSort(index, e.shiftKey);
         };
       }
 
@@ -421,8 +427,11 @@ export function renderTable(options: TableRenderOptions) {
     }
     row.forEach((cell, j) => {
       const colColor = colColors?.[j];
+      const ruleCellColor = cellColors?.[i]?.[j];
       const td = tableRow.createEl("td", {
-        cls: `csv-cell${colColor ? ` csv-col-highlight-${colColor}` : ""}`,
+        cls: `csv-cell${colColor ? ` csv-col-highlight-${colColor}` : ""}${
+          ruleCellColor ? ` csv-cell-highlight-${ruleCellColor}` : ""
+        }`,
         attr: {
           style: `width: ${columnWidths[j] || 100}px`,
           "data-row": String(i),
