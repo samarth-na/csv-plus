@@ -393,6 +393,22 @@ export class CSVView extends TextFileView {
 			toggleColumnSticky: (colIndex: number) => this.toggleColumnSticky(colIndex),
 		});
 
+		// Keep row/column selection highlight across refreshes (sort, filter, colors, etc.)
+		const selectedRow = this.highlightManager?.getSelectedRow() ?? -1;
+		if (selectedRow >= 0) {
+			this.tableEl
+				?.querySelector<HTMLElement>(`tbody tr[data-row="${selectedRow}"]`)
+				?.classList.add("csv-row-selected");
+		}
+		const selectedCol = this.highlightManager?.getSelectedCol() ?? -1;
+		if (selectedCol >= 0) {
+			this.tableEl
+				?.querySelectorAll<HTMLElement>(
+					`th:nth-child(${selectedCol + 2}), td:nth-child(${selectedCol + 2})`
+				)
+				.forEach((cell) => cell.classList.add("csv-col-selected"));
+		}
+
 		this.updateHeaderToggleButton();
 
 		// 延迟应用sticky样式，确保DOM已完全渲染

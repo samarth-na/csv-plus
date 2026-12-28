@@ -1801,3 +1801,22 @@ td input:focus {
 .csv-clean-view .csv-filter-preset-bar {
 	display: none !important;
 }
+
+/* ================= Fork: hover-only sort button + selected row highlight ================= */
+
+.csv-lite-table .csv-sort-btn {
+	opacity: 0 !important;
+}
+.csv-lite-table .csv-col-number:hover .csv-sort-btn,
+.csv-lite-table .csv-sort-btn:focus {
+	opacity: 1 !important;
+}
+
+.csv-lite-table tr.csv-row-selected > td {
+	background-color: rgba(91, 172, 255, 0.35) !important;
+}
+.csv-lite-table tr.csv-row-selected > td.csv-row-number {
+	background-color: var(--text-accent) !important;
+	color: var(--background-primary) !important;
+	font-weight: 700;
+}
