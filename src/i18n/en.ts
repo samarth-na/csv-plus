@@ -49,6 +49,11 @@ export const enUS = {
     copiedTsv: 'Copied {count} rows as TSV',
     copiedMarkdown: 'Copied {count} rows as Markdown table',
     exportedCsv: 'Exported {count} rows to {path}',
+    vimNavigation: 'Vim',
+    vimEnabled: 'Vim navigation enabled (h/j/k/l, v/V visual, i edit, y yank, d delete)',
+    vimDisabled: 'Vim navigation disabled',
+    vimYanked: 'Yanked {count} cells as TSV',
+    vimDeleted: 'Cleared {count} cells (Ctrl+Z to undo)',
     rules: 'Rules',
     rulesHint: 'Conditional colors (top to bottom, lower rules override)',
     anyColumn: 'Any column',
@@ -135,6 +140,7 @@ export const enUS = {
   ,
   commands: {
     createNewCsv: 'Create new CSV file',
+    toggleVimNavigation: 'CSV Plus: Toggle Vim navigation',
     fileExists: 'File already exists'
   },
   tableMessages: {

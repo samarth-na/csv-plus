@@ -15,6 +15,8 @@ interface CSVPluginSettings {
 	headerRowFiles?: Record<string, boolean>;
 	/** Per-file view-only enhancements (sort, filter, highlight colors, pinned lines). */
 	viewStates?: Record<string, FileViewState>;
+	/** Enable Vim-style cell navigation and visual selection in CSV views. */
+	vimNavigation?: boolean;
 }
 
 const DEFAULT_SETTINGS: CSVPluginSettings = {
@@ -22,6 +24,7 @@ const DEFAULT_SETTINGS: CSVPluginSettings = {
 	preferredDelimiter: 'auto',
 	headerRowFiles: {},
 	viewStates: {},
+	vimNavigation: false,
 };
 
 export default class CSVPlugin extends Plugin {
@@ -54,6 +57,15 @@ export default class CSVPlugin extends Plugin {
 			name: i18n.t('commands.createNewCsv'),
 			callback: () => {
 				void this.createCsvInFolder('');
+			}
+		});
+
+		// Command: toggle Vim-style cell navigation (visual mode included)
+		this.addCommand({
+			id: 'csv-plus-toggle-vim-navigation',
+			name: i18n.t('commands.toggleVimNavigation'),
+			callback: () => {
+				void this.setVimNavigation(!this.settings.vimNavigation);
 			}
 		});
 
@@ -112,6 +124,15 @@ export default class CSVPlugin extends Plugin {
 			delete map[path];
 		}
 		await this.saveSettings();
+	}
+
+	/** Toggle Vim-style cell navigation globally for the plugin. */
+	async setVimNavigation(enabled: boolean): Promise<void> {
+		this.settings.vimNavigation = enabled;
+		await this.saveSettings();
+		for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_CSV)) {
+			(leaf.view as { updateVimMode?: () => void }).updateVimMode?.();
+		}
 	}
 
 	/** 读取某个文件的视图增强状态（排序、筛选、高亮颜色、固定行列） */

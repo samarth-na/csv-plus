@@ -51,6 +51,11 @@ export const zhCN = {
     copiedTsv: '已复制 {count} 行为 TSV',
     copiedMarkdown: '已复制 {count} 行为 Markdown 表格',
     exportedCsv: '已导出 {count} 行至 {path}',
+    vimNavigation: 'Vim',
+    vimEnabled: '已启用 Vim 导航（h/j/k/l、v/V 可视、i 编辑、y 复制、d 清除）',
+    vimDisabled: '已关闭 Vim 导航',
+    vimYanked: '已复制 {count} 个单元格为 TSV',
+    vimDeleted: '已清除 {count} 个单元格（Ctrl+Z 撤销）',
     rules: '规则',
     rulesHint: '条件着色（从上到下，下方规则覆盖上方）',
     anyColumn: '任意列',
@@ -137,6 +142,7 @@ export const zhCN = {
   ,
   commands: {
     createNewCsv: '创建新 CSV 文件',
+    toggleVimNavigation: 'CSV Plus: 切换 Vim 导航',
     fileExists: '文件已存在'
   },
   tableMessages: {

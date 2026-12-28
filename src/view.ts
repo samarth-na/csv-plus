@@ -20,6 +20,14 @@ import { renderTable, renderCellDisplay } from "./view/table-render";
 import { HighlightManager } from "./utils/highlight-manager";
 import { setupHeaderContextMenu } from "./view/header-context-menu";
 import { isSearchShortcut } from "./utils/keyboard-utils";
+import {
+	VimMode,
+	VimPos,
+	VimSelection,
+	extractSelectionTsv,
+	getSelectedCellKeys,
+	moveVimCursor,
+} from "./utils/vim-navigation";
 import { computeVirtualWindow, offsetVirtualWindow } from "./utils/virtual-window";
 import {
 	COLOR_RULE_OPERATORS,
@@ -50,8 +58,9 @@ const VIRTUAL_OVERSCAN = 8;
 
 /** 主插件在视图侧用到的接口（避免 any） */
 interface CsvLitePluginApi {
-	settings?: { preferredDelimiter?: string };
+	settings?: { preferredDelimiter?: string; vimNavigation?: boolean };
 	saveSettings?: () => Promise<void>;
+	setVimNavigation?: (enabled: boolean) => Promise<void>;
 	isHeaderRowEnabled?: (path: string) => boolean;
 	setHeaderRowEnabled?: (path: string, enabled: boolean) => Promise<void>;
 	getViewState?: (path: string) => FileViewState;
@@ -147,6 +156,14 @@ export class CSVView extends TextFileView {
 	private colorPopoverKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 	private showHiddenRowsButton: ButtonComponent | null = null;
 	private cleanViewButton: HTMLElement | null = null;
+
+	// Fork: Vim-style cell navigation and visual selection
+	private vimMode: VimMode = "normal";
+	private vimPos: VimPos = { row: 0, col: 0 };
+	private vimAnchor: VimPos = { row: 0, col: 0 };
+	private vimPendingG: boolean = false;
+	private vimInserting: boolean = false;
+	private vimToggleButton: ButtonComponent | null = null;
 
 	constructor(leaf: WorkspaceLeaf) {
 		super(leaf);
@@ -497,6 +514,9 @@ export class CSVView extends TextFileView {
 				this.setupColumnResize(resizeHandleRow, rowIndex);
 			}
 		});
+
+		this.clampVimPos();
+		this.renderVimHighlights();
 	}
 
 	// 新增：获取列标签（A, B, C, ... Z, AA, AB, ...）
@@ -1283,6 +1303,260 @@ export class CSVView extends TextFileView {
 		}
 	}
 
+	// ================= Fork: Vim 导航与 Visual 模式 =================
+
+	private isVimNavigationEnabled(): boolean {
+		return !!this.getMainPlugin()?.settings?.vimNavigation;
+	}
+
+	private getVimDisplayRows(): number[] {
+		return getDisplayRows(
+			this.tableData,
+			this.getHeaderRowOffset(),
+			this.getSortLevels(),
+			this.viewState.filter ?? null,
+			this.viewState.hiddenRows
+		);
+	}
+
+	private getVimColCount(): number {
+		return this.tableData[0]?.length ?? 0;
+	}
+
+	private clampVimPos() {
+		const rows = this.getVimDisplayRows().length;
+		const cols = this.getVimColCount();
+		this.vimPos.row = Math.max(0, Math.min(this.vimPos.row, Math.max(0, rows - 1)));
+		this.vimPos.col = Math.max(0, Math.min(this.vimPos.col, Math.max(0, cols - 1)));
+		this.vimAnchor.row = Math.max(0, Math.min(this.vimAnchor.row, Math.max(0, rows - 1)));
+		this.vimAnchor.col = Math.max(0, Math.min(this.vimAnchor.col, Math.max(0, cols - 1)));
+	}
+
+	private getVimSelection(): VimSelection {
+		return { mode: this.vimMode, anchor: this.vimAnchor, cursor: this.vimPos };
+	}
+
+	/** Apply cursor and visual-selection classes directly to the DOM (no full table rebuild). */
+	private renderVimHighlights(scroll: boolean = false) {
+		const table = this.tableEl;
+		if (!table) return;
+		table.querySelectorAll(".csv-vim-cursor, .csv-vim-selected").forEach((el) => {
+			el.classList.remove("csv-vim-cursor", "csv-vim-selected");
+		});
+		table.querySelectorAll(".csv-vim-selected-row").forEach((el) => {
+			el.classList.remove("csv-vim-selected-row");
+		});
+		if (!this.isVimNavigationEnabled()) return;
+
+		const displayRows = this.getVimDisplayRows();
+		const colCount = this.getVimColCount();
+		if (displayRows.length === 0 || colCount === 0) return;
+		this.clampVimPos();
+
+		if (this.vimMode !== "normal") {
+			const keys = getSelectedCellKeys(this.getVimSelection(), displayRows, colCount);
+			for (const key of keys) {
+				const [r, c] = key.split(":").map(Number);
+				table.querySelector<HTMLElement>(`td.csv-cell[data-row="${r}"][data-col="${c}"]`)
+					?.classList.add("csv-vim-selected");
+			}
+			if (this.vimMode === "visual-line") {
+				for (const row of displayRows.slice(
+					Math.min(this.vimAnchor.row, this.vimPos.row),
+					Math.max(this.vimAnchor.row, this.vimPos.row) + 1
+				)) {
+					table.querySelector<HTMLElement>(`tbody tr[data-row="${row}"]`)
+						?.classList.add("csv-vim-selected-row");
+				}
+			}
+		}
+
+		const origRow = displayRows[this.vimPos.row];
+		const cursor = table.querySelector<HTMLElement>(
+			`td.csv-cell[data-row="${origRow}"][data-col="${this.vimPos.col}"]`
+		);
+		cursor?.classList.add("csv-vim-cursor");
+		if (scroll && cursor) {
+			cursor.scrollIntoView({ block: "nearest", inline: "nearest" });
+		}
+	}
+
+	/** Called by CSVPlugin.setVimNavigation to refresh toolbar state on all views. */
+	updateVimMode() {
+		const enabled = this.isVimNavigationEnabled();
+		const btn = this.vimToggleButton?.buttonEl;
+		if (btn) {
+			btn.classList.toggle("is-active", enabled);
+			btn.setAttribute("aria-pressed", String(enabled));
+			btn.title = i18n.t(enabled ? "buttons.vimEnabled" : "buttons.vimDisabled");
+		}
+		if (!enabled) {
+			this.vimMode = "normal";
+			this.vimPendingG = false;
+		}
+		this.renderVimHighlights();
+	}
+
+	private focusVimTable() {
+		this.contentEl.setAttribute("tabindex", "-1");
+		this.contentEl.focus();
+	}
+
+	private enterVimInsert() {
+		const displayRows = this.getVimDisplayRows();
+		const origRow = displayRows[this.vimPos.row];
+		if (origRow === undefined) return;
+		this.vimMode = "normal";
+		this.vimInserting = true;
+		this.beginCellEdit(origRow, this.vimPos.col);
+		this.renderVimHighlights();
+	}
+
+	private syncVimPosToCell(row: number, col: number) {
+		const displayRows = this.getVimDisplayRows();
+		const pos = displayRows.indexOf(row);
+		if (pos >= 0) {
+			this.vimPos = { row: pos, col };
+			this.vimAnchor = { ...this.vimPos };
+		}
+		this.vimMode = "normal";
+		this.vimInserting = true;
+		this.vimPendingG = false;
+	}
+
+	private async vimYank() {
+		const displayRows = this.getVimDisplayRows();
+		const colCount = this.getVimColCount();
+		if (this.vimMode !== "normal") {
+			const text = extractSelectionTsv(this.tableData, this.getVimSelection(), displayRows, colCount);
+			const count = getSelectedCellKeys(this.getVimSelection(), displayRows, colCount).size;
+			try {
+				await navigator.clipboard.writeText(text);
+				new Notice(i18n.t("buttons.vimYanked", { count }));
+			} catch (err) {
+				console.error("Failed to yank selection:", err);
+			}
+			this.vimMode = "normal";
+		} else {
+			const origRow = displayRows[this.vimPos.row];
+			const value = this.tableData[origRow]?.[this.vimPos.col] ?? "";
+			try {
+				await navigator.clipboard.writeText(value);
+				new Notice(i18n.t("buttons.vimYanked", { count: 1 }));
+			} catch (err) {
+				console.error("Failed to yank cell:", err);
+			}
+		}
+		this.renderVimHighlights();
+	}
+
+	private vimDeleteSelection() {
+		if (this.vimMode === "normal") return;
+		const displayRows = this.getVimDisplayRows();
+		const colCount = this.getVimColCount();
+		const keys = getSelectedCellKeys(this.getVimSelection(), displayRows, colCount);
+		if (keys.size === 0) return;
+		this.saveSnapshot();
+		for (const key of keys) {
+			const [r, c] = key.split(":").map(Number);
+			if (this.tableData[r]) this.tableData[r][c] = "";
+		}
+		this.requestSave();
+		this.vimMode = "normal";
+		this.refresh();
+		new Notice(i18n.t("buttons.vimDeleted", { count: keys.size }));
+	}
+
+	/** Handle a keydown in Normal/Visual mode; returns true if the key was consumed. */
+	private handleVimKey(e: KeyboardEvent): boolean {
+		if (this.app.workspace.getActiveViewOfType(CSVView) !== this) return false;
+		if (!this.isVimNavigationEnabled() || this.vimInserting) return false;
+		if (this.colorPopoverEl || document.querySelector(".csv-header-context-menu")) return false;
+		if (e.ctrlKey || e.metaKey || e.altKey) {
+			this.vimPendingG = false;
+			return false;
+		}
+		const target = e.target as HTMLElement | null;
+		if (
+			target &&
+			typeof target.closest === "function" &&
+			target.closest("input, textarea, select, [contenteditable='true'], .csv-cell-input-shared")
+		) {
+			return false;
+		}
+
+		const displayRows = this.getVimDisplayRows();
+		const rowCount = displayRows.length;
+		const colCount = this.getVimColCount();
+		const key = e.key;
+
+		// `gg` chord
+		if (this.vimPendingG) {
+			this.vimPendingG = false;
+			if (key === "g") {
+				e.preventDefault();
+				this.vimPos = moveVimCursor(this.vimPos, "gg", rowCount, colCount) ?? this.vimPos;
+				this.renderVimHighlights(true);
+				return true;
+			}
+		}
+		if (key === "g" && !e.shiftKey) {
+			this.vimPendingG = true;
+			e.preventDefault();
+			return true;
+		}
+		this.vimPendingG = false;
+
+		const moved = moveVimCursor(this.vimPos, key, rowCount, colCount);
+		if (moved) {
+			e.preventDefault();
+			this.vimPos = moved;
+			this.renderVimHighlights(true);
+			return true;
+		}
+		switch (key) {
+			case "i":
+			case "Enter":
+				e.preventDefault();
+				this.enterVimInsert();
+				return true;
+			case "v":
+				e.preventDefault();
+				this.vimMode = this.vimMode === "visual" ? "normal" : "visual";
+				this.vimAnchor = { ...this.vimPos };
+				this.renderVimHighlights();
+				return true;
+			case "V":
+				e.preventDefault();
+				this.vimMode = this.vimMode === "visual-line" ? "normal" : "visual-line";
+				this.vimAnchor = { ...this.vimPos };
+				this.renderVimHighlights();
+				return true;
+			case "y":
+				e.preventDefault();
+				void this.vimYank();
+				return true;
+			case "d":
+				if (this.vimMode !== "normal") {
+					e.preventDefault();
+					this.vimDeleteSelection();
+					return true;
+				}
+				return false;
+			case "/":
+				e.preventDefault();
+				this.filterInput?.focus();
+				return true;
+			case "Escape":
+				e.preventDefault();
+				this.vimMode = "normal";
+				this.renderVimHighlights();
+				return true;
+			default:
+				return false;
+		}
+	}
+
 	// ================= Fork: 隐藏行 / 纯净视图 =================
 
 	private hideRow(rowIndex: number) {
@@ -1458,6 +1732,9 @@ export class CSVView extends TextFileView {
 			td.classList.add("csv-active-cell");
 			td.closest("tr")?.classList.add("csv-active-row");
 		}
+		if (this.isVimNavigationEnabled()) {
+			this.syncVimPosToCell(rowIndex, colIndex);
+		}
 
 		// 更新编辑栏内容
 		if (this.editInput && this.editBarEl) {
@@ -1504,10 +1781,23 @@ export class CSVView extends TextFileView {
 			if (e.key === "Enter") {
 				e.preventDefault();
 				this.commitCellEdit();
-				this.moveEdit(1, 0);
+				if (this.isVimNavigationEnabled()) {
+					this.vimInserting = false;
+					this.focusVimTable();
+					this.renderVimHighlights();
+				} else {
+					this.moveEdit(1, 0);
+				}
 			} else if (e.key === "Escape") {
 				e.preventDefault();
-				this.cancelCellEdit();
+				if (this.isVimNavigationEnabled()) {
+					this.vimInserting = false;
+					this.commitCellEdit();
+					this.focusVimTable();
+					this.renderVimHighlights();
+				} else {
+					this.cancelCellEdit();
+				}
 			} else if (e.key === "Tab") {
 				e.preventDefault();
 				const dCol = e.shiftKey ? -1 : 1;
@@ -1963,6 +2253,7 @@ export class CSVView extends TextFileView {
 
 			// Clear the content element first
 			this.contentEl.empty();
+			this.contentEl.setAttribute("tabindex", "-1");
 
 			// Fork: 视图操作区的「纯净视图」切换按钮（始终可见，用于退出纯净视图）
 			const actionsElForClean = this.headerEl?.querySelector?.('.view-actions');
@@ -2094,6 +2385,20 @@ export class CSVView extends TextFileView {
 				.setIcon("sliders-horizontal")
 				.onClick(() => this.toggleToolsPopover(toolsButton.buttonEl, this.toolsTab));
 			toolsButton.buttonEl.classList.add("csv-tools-btn");
+
+			// Fork: Vim 导航开关（含 Visual 模式）
+			this.vimToggleButton = new ButtonComponent(buttonsGroup)
+				.setButtonText(i18n.t("buttons.vimNavigation"))
+				.setIcon("terminal")
+				.onClick(async () => {
+					const plugin = this.getMainPlugin();
+					if (plugin?.setVimNavigation) {
+						await plugin.setVimNavigation(!this.isVimNavigationEnabled());
+						new Notice(i18n.t(this.isVimNavigationEnabled() ? "buttons.vimEnabled" : "buttons.vimDisabled"));
+						this.focusVimTable();
+					}
+				});
+			this.vimToggleButton.buttonEl.classList.add("csv-vim-toggle");
 
 			// Fork: 显示已隐藏行按钮（仅在有隐藏行时出现）
 			this.showHiddenRowsButton = new ButtonComponent(buttonsGroup)
@@ -2265,6 +2570,9 @@ export class CSVView extends TextFileView {
 						return;
 					}
 
+					// Fork: Vim 导航 / Visual 模式
+					if (this.handleVimKey(event)) return;
+
 					// 检测Ctrl+Z (或Mac上的Cmd+Z)
 					if ((event.ctrlKey || event.metaKey) && event.key === "z") {
 						if (event.shiftKey) {
@@ -2307,6 +2615,7 @@ export class CSVView extends TextFileView {
 			this.updateShowHiddenRowsButton();
 			this.renderFilterPresetChips();
 			this.applyCleanView();
+			this.updateVimMode();
 
 			// 新增：点击表格空白或单元格时取消行/列选中
 			if (this.tableEl) {
