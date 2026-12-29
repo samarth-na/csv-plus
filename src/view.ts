@@ -162,6 +162,7 @@ export class CSVView extends TextFileView {
 	private vimPos: VimPos = { row: 0, col: 0 };
 	private vimAnchor: VimPos = { row: 0, col: 0 };
 	private vimPendingG: boolean = false;
+	private vimPendingD: boolean = false;
 	private vimInserting: boolean = false;
 	private vimToggleButton: ButtonComponent | null = null;
 
@@ -1393,6 +1394,7 @@ export class CSVView extends TextFileView {
 		if (!enabled) {
 			this.vimMode = "normal";
 			this.vimPendingG = false;
+			this.vimPendingD = false;
 		}
 		this.renderVimHighlights();
 	}
@@ -1467,6 +1469,22 @@ export class CSVView extends TextFileView {
 		new Notice(i18n.t("buttons.vimDeleted", { count: keys.size }));
 	}
 
+	/** `dd` in Normal mode: delete the active original row (undoable with Ctrl+Z). */
+	private vimDeleteRow() {
+		const displayRows = this.getVimDisplayRows();
+		const origRow = displayRows[this.vimPos.row];
+		if (origRow === undefined || this.tableData.length <= 1) return;
+		if (this.isProtectedHeaderRow(origRow)) {
+			new Notice(i18n.t("notifications.headerRowProtected"));
+			return;
+		}
+		// refreshDeleteRow takes the undo snapshot, splices the row, refreshes and saves.
+		this.refreshDeleteRow(origRow);
+		this.clampVimPos();
+		this.renderVimHighlights(true);
+		new Notice(i18n.t("buttons.vimDeletedRow", { row: origRow + 1 }));
+	}
+
 	/** Handle a keydown in Normal/Visual mode; returns true if the key was consumed. */
 	private handleVimKey(e: KeyboardEvent): boolean {
 		if (this.app.workspace.getActiveViewOfType(CSVView) !== this) return false;
@@ -1474,6 +1492,7 @@ export class CSVView extends TextFileView {
 		if (this.colorPopoverEl || document.querySelector(".csv-header-context-menu")) return false;
 		if (e.ctrlKey || e.metaKey || e.altKey) {
 			this.vimPendingG = false;
+			this.vimPendingD = false;
 			return false;
 		}
 		const target = e.target as HTMLElement | null;
@@ -1500,12 +1519,28 @@ export class CSVView extends TextFileView {
 				return true;
 			}
 		}
+		// `dd` chord (Normal mode only): delete the whole active row
+		if (this.vimPendingD) {
+			this.vimPendingD = false;
+			if (key === "d" && this.vimMode === "normal") {
+				e.preventDefault();
+				this.vimDeleteRow();
+				return true;
+			}
+		}
 		if (key === "g" && !e.shiftKey) {
+			this.vimPendingD = false;
 			this.vimPendingG = true;
 			e.preventDefault();
 			return true;
 		}
 		this.vimPendingG = false;
+		if (key === "d" && !e.shiftKey && this.vimMode === "normal") {
+			this.vimPendingD = true;
+			e.preventDefault();
+			return true;
+		}
+		this.vimPendingD = false;
 
 		const moved = moveVimCursor(this.vimPos, key, rowCount, colCount);
 		if (moved) {

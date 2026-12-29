@@ -54,6 +54,7 @@ export const enUS = {
     vimDisabled: 'Vim navigation disabled',
     vimYanked: 'Yanked {count} cells as TSV',
     vimDeleted: 'Cleared {count} cells (Ctrl+Z to undo)',
+    vimDeletedRow: 'Deleted row {row} (Ctrl+Z to undo)',
     rules: 'Rules',
     rulesHint: 'Conditional colors (top to bottom, lower rules override)',
     anyColumn: 'Any column',

@@ -36,6 +36,7 @@ Toggle with the **Vim** toolbar button or the command palette command `CSV Plus:
 | --- | --- |
 | Normal | `h/j/k/l` or arrow keys to move, `0`/`$` first/last column, `gg`/`G` first/last visible row, `/` focus filter, `i` or `Enter` edit active cell, `Esc` from insert commits and returns to Normal |
 | Visual | `v` rectangular cell selection, `V` full-row selection, `y` copy selection as TSV, `d` clear selected cells (undo with `Ctrl+Z`), `Esc` exit |
+| Normal | `dd` delete the whole active row (undo with `Ctrl+Z`, redo with `Ctrl+Shift+Z`) |
 
 The active cell has a blue outline; selected cells and rows are tinted. Navigation follows the current sort, filter, and hidden-row state.
 
